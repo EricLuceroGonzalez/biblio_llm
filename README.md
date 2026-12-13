@@ -1,12 +1,14 @@
 # biblio-llm
 
-Herramientas bibliográficas con un **LLM local** (Ollama + `deepseek-r1:14b`). Cubre tres pasos de un estado del arte:
+Herramientas bibliográficas con un **LLM local** (Ollama + `deepseek-r1:14b`). Cubre los pasos de un estado del arte, de la búsqueda al borrador:
 
 | Comando | Para qué | Produce |
 |---|---|---|
 | `run` | Preparar la búsqueda a partir de un tema (plantillas A, B, C) | `tabla_keywords.md`, `ficha_tema.json`, `plan_sota.json` |
-| `classify` | Cribar abstracts con preguntas YES/NO | `articulos_clasificado_abstract.xlsx` |
-| `extract` | Fichas por artículo, temas, vacíos, matriz y síntesis (entrega del Módulo 4) | `fichas/`, `tabla_comparativa.md`, `matriz_cobertura.md`, `sintesis.md` |
+| `classify` | Cribar abstracts con preguntas YES/NO | `articulos_clasificado_abstract.xlsx` (+ `.csv`) |
+| `extract` | Fichas por artículo, temas, vacíos, matriz y síntesis (entrega del Módulo 4) | `fichas/`, `tabla_comparativa.md` (+ `.csv`), `matriz_cobertura.md`, `sintesis.md` |
+| `analyze` | Filtrar con un discriminador y preguntar al texto completo de los PDFs (Módulo 5, fase A) | `articulos_clasificacion_final.xlsx` (+ `.csv`) |
+| `sota` | Outline, claims, borrador con citas, verificación y bibliografía APA (Módulo 5, fase B) | `outline.md`, `claims.json`, `borrador.md`, `references_APA.txt`, `issues.md` |
 
 Las salidas JSON están **forzadas por un JSON Schema** (salidas estructuradas de Ollama) y se validan con código al terminar. Cada ejecución va a su propia carpeta de `runs/`: **nunca se sobrescribe una ejecución anterior**.
 
@@ -30,6 +32,8 @@ uv run biblio-llm check
 | `validate runs/<carpeta>` | Vuelve a validar un run de `run` y reescribe su `verificacion.md`. |
 | `classify ARCHIVO [--preguntas] [--limit N] [--formato] [--think/--no-think]` | Clasifica cada abstract con cada pregunta YES/NO. |
 | `extract ARCHIVO [--si COLUMNA] [--limit N] [--idioma] [--sin-verificador] [--sin-grupos] [--entrega CARPETA] [--clasificador] [--tema] [--think/--no-think]` | Fichas, tabla, temas, vacíos, matriz y síntesis. |
+| `analyze ARCHIVO --pdfs CARPETA [--discriminador] [--preguntas] [--max-paginas] [--max-caracteres] [--limit N] [--think/--no-think]` | Discriminador + preguntas abiertas sobre el texto completo. |
+| `sota RUN_ANALYZE --objetivo "…" [--estructura] [--fichas] [--metadata] [--sin-crossref] [--entrega CARPETA] [--think/--no-think]` | Borrador del estado del arte con citas `[Pxx]` y APA. |
 
 `ARCHIVO` es un Excel (`.xlsx`) o un CSV con, al menos, una columna de abstract.
 
@@ -45,6 +49,14 @@ tema ──run──▶ keywords ──(búsqueda: Scopus, PubMed…)──▶ a
                                               extract --si "<pregunta>"
                                                               ▼
                     fichas → tabla → temas → vacíos → síntesis + matriz
+                                                              │
+                           analyze --pdfs + discriminador.txt + clasificador_articulo.txt
+                                                              ▼
+                                         articulos_clasificacion_final.xlsx
+                                                              │
+                                        sota --objetivo (+ fichas del M4, Crossref)
+                                                              ▼
+            outline → claims → secciones → verificador → correcciones → borrador + APA
 ```
 
 Ejemplo completo:
@@ -69,6 +81,18 @@ uv run biblio-llm extract plantillas/papers.csv \
 # 3 (alternativa). Solo los artículos que respondieron YES en classify
 uv run biblio-llm extract runs/<fecha>_clasificacion-papers/articulos_clasificado_abstract.xlsx \
   --si "Does the paper use a metaheuristic algorithm?"
+
+# 4. Módulo 5, fase A: discriminador + preguntas sobre los PDFs
+uv run biblio-llm analyze runs/<fecha>_clasificacion-papers/articulos_clasificado_abstract.xlsx \
+  --pdfs ~/Papers/sota \
+  --discriminador discriminador.txt \
+  --preguntas clasificador_articulo.txt
+
+# 5. Módulo 5, fase B: borrador del estado del arte y entrega
+uv run biblio-llm sota runs/<fecha>_analisis-articulos-clasificado-abstract \
+  --objetivo "Compare metaheuristic approaches to personnel scheduling and identify gaps" \
+  --fichas M4_entrega_LuceroEric/fichas \
+  --entrega M5_entrega_LuceroEric
 ```
 
 ## Plantillas A, B y C (`run`)
@@ -115,6 +139,7 @@ Is the paper about nurse or staff scheduling?
 
 ```
 articulos_clasificado_abstract.xlsx   todas las columnas de entrada + una por pregunta
+articulos_clasificado_abstract.csv    la misma tabla en CSV (UTF-8, se abre bien en Excel y Numbers)
 clasificador.txt                      copia de las preguntas usadas
 prompt.txt                            mensajes enviados al modelo
 meta.json                             sha256 de la entrada, modelo + digest, opciones, recuento
@@ -168,6 +193,7 @@ inputs/P01.txt …         paper_id, title, year, doi/url y abstract
 fichas/P01.json …        una ficha por artículo (ya normalizada)
 normalizacion.md         keywords unificadas
 tabla_comparativa.md     tabla con columnas fijas
+tabla_comparativa.csv    la misma tabla en CSV (keywords separadas por "; ")
 grupos.json              temas, familias de método y notas
 matriz_cobertura.md      tema × método
 vacios.json
@@ -205,6 +231,7 @@ M4_entrega_LuceroEric/
 ├── clasificador.txt       --clasificador, o el del run de classify si la entrada sale de uno
 ├── fichas/P01.json …
 ├── tabla_comparativa.md
+├── tabla_comparativa.csv
 ├── matriz_cobertura.md
 └── sintesis.md            temas derivados + vacíos
 ```
@@ -213,12 +240,87 @@ El checklist del README (§10 de la guía) se marca según las comprobaciones re
 
 **Contexto del modelo:** los prompts de temas, vacíos y síntesis incluyen todas las fichas. Si no caben en `NUM_CTX`, Ollama recortaría el principio sin avisar; por eso esas llamadas amplían `num_ctx` automáticamente (en múltiplos de 4096) y lo registran en el log.
 
-**Códigos de salida** (`classify` y `extract`): `0` todo correcto · `1` algún `Error`, FAIL o interrupción · `2` entrada inválida u Ollama no disponible.
+**Códigos de salida** (`classify`, `extract`, `analyze` y `sota`): `0` todo correcto · `1` algún `Error`, FAIL o interrupción · `2` entrada inválida u Ollama no disponible.
+
+## Texto completo de los PDFs (`analyze`)
+
+Fase A del Módulo 5. Parte de la salida de `classify` y hace tres cosas:
+
+1. **Filtra con `discriminador.txt`.** Una línea `Pregunta?=YES` por criterio; se aplican todos (Y). La columna debe llamarse **exactamente** como la pregunta de tu `clasificador.txt` del Módulo 4 (si no, el error sugiere el nombre más parecido) y la celda debe **empezar** por el valor, así que `YES - genetic algorithm` cuenta como `YES`. Las líneas vacías y las que empiezan por `#` se ignoran.
+
+   ```text
+   # discriminador.txt
+   Does the paper use a metaheuristic algorithm?=YES
+   Is the problem personnel scheduling or timetabling?=YES
+   ```
+
+2. **Busca el PDF de cada artículo** en `--pdfs` (y sus subcarpetas), con los nombres que tengan: primero por el **DOI** impreso en las dos primeras páginas, después por el **título** dentro del PDF y, por último, por el **nombre del archivo** (≥ 60 % de palabras del título). El resumen dice cómo se encontró cada uno y qué PDFs sobraron.
+3. **Pregunta al texto completo** (primeras 10 páginas, máximo 15 000 caracteres; `--max-paginas` y `--max-caracteres` lo cambian) cada pregunta abierta de `clasificador_articulo.txt`, una por línea. Si el texto no lo dice, la respuesta es `not_specified`.
+
+```text
+# clasificador_articulo.txt
+What dataset or benchmark instances are used?
+Which metaheuristic is proposed and how is it hybridised?
+What are the main quantitative results?
+What limitations do the authors acknowledge?
+```
+
+El run guarda `articulos_clasificacion_final.xlsx` (con `paper_id` P01, P02… y la columna `pdf`) y la misma tabla en `articulos_clasificacion_final.csv`, el texto extraído de cada PDF en `textos/`, una copia del discriminador y de las preguntas, `prompt.txt` y `meta.json` (comando, PDF y su `sha256` por artículo, cómo se encontró, recuentos). Sin PDF la celda dice `SKIPPED - sin PDF`; con un PDF escaneado sin texto, `SKIPPED - PDF sin texto (¿escaneado?)`. Con Ctrl+C se guarda lo ya analizado.
+
+## Borrador del estado del arte (`sota`)
+
+Fase B del Módulo 5. Recibe la carpeta del run de `analyze` y sigue la Guía Operativa (plantillas 7.1–7.5):
+
+| Paso | Qué hace | Archivo |
+|---|---|---|
+| Metadatos | Autores, año, título, revista, volumen, número, páginas y DOI **reales**, de Crossref por DOI. Avisa si el título de Crossref no coincide con el tuyo (DOI equivocado) y si falta algo. | `corpus/metadata.csv` |
+| Fichas | Reutiliza las del Módulo 4 (`--fichas`) que coinciden por DOI o título; el resto se extraen del abstract. Se añaden las respuestas de `analyze`. | `corpus/fichas_json/` |
+| Outline (7.1) | Título y 3–6 secciones con objetivo, 2–4 puntos y artículos: introducción, secciones comparativas, síntesis. | `drafting/outline.md` |
+| Claims (7.2) | 8–15 afirmaciones `C01…` con su soporte `[Pxx]`, `SUPPORTED` o `UNSUPPORTED`. | `drafting/claims.json` |
+| Secciones (7.3) | Una llamada por sección, solo con sus fichas y claims. Los claims `UNSUPPORTED` solo pueden aparecer como pregunta abierta. | `drafting/secciones/` |
+| Verificador (7.4) | Comprobaciones con código + revisor LLM. Las secciones con problemas se redactan otra vez con esos problemas como feedback y se verifica de nuevo. | `qa/issues.md` |
+| APA (7.5) | La bibliografía la **formatea el código** desde `metadata.csv`: el modelo no puede inventar autores, años ni DOIs. Lo que falta queda marcado `[MISSING: …]`. | `refs/references_APA.txt` |
+
+El borrador final está en `drafting/borrador.md`, con citas por ID (`[P01, P03]`) y la sección *References*. `drafting/borrador_citas_APA.md` es la misma versión con citas APA en el texto (`(Pérez et al., 2022)`).
+
+Comprobaciones con código (además del revisor LLM):
+
+- todo `[Pxx]` citado existe y está en la bibliografía;
+- cada párrafo de las secciones comparativas cita al menos un artículo;
+- ningún claim `UNSUPPORTED` aparece afirmado con cita;
+- el borrador tiene 600–1200 palabras;
+- el outline y los apartados del borrador coinciden.
+
+**Opciones:**
+
+- `--estructura`: `hibrido` (por defecto), `tematico`, `metodologico` o `datos`.
+- `--metadata metadata.csv`: usa un archivo revisado a mano en lugar de Crossref. Lo normal es copiar `corpus/metadata.csv`, completar lo que falte y volver a ejecutar. Acepta `,` o `;`.
+- `--sin-crossref`: sin conexión; solo título, año y DOI del Excel.
+
+Crossref no necesita clave. Si defines `BIBLIO_LLM_CONTACT_EMAIL` en tu `.env`, se envía en el `User-Agent` (lo que Crossref llama *polite pool*); si no, no se envía ningún correo.
+
+### Entrega del Módulo 5 (`--entrega`)
+
+```
+M5_entrega_LuceroEric/
+├── README.md                          contexto, comandos, pasos y checklist comprobado
+├── discriminador.txt
+├── clasificador_articulo.txt
+├── articulos_clasificacion_final.xlsx
+├── metadata.csv
+├── outline.md
+├── claims.json
+├── borrador.md                        texto con citas [Pxx] + References
+├── references_APA.txt
+└── issues.md                          problemas detectados, correcciones y lo que queda
+```
+
+El checklist del README (§10) se marca según las comprobaciones reales; la síntesis con patrones y vacíos queda para tu revisión. Antes de entregar, lee el borrador, completa "Decisiones" en el README y anota en `issues.md` lo que corrijas a mano.
 
 ## Reproducibilidad
 
 - **`meta.json` guarda el `digest` del modelo.** Si actualizas `deepseek-r1:14b`, el nombre sigue igual pero el modelo cambia; el digest lo deja registrado.
-- **`meta.json` guarda el `sha256` del archivo de entrada** (`classify` y `extract`): identifica exactamente qué datos se procesaron.
+- **`meta.json` guarda el `sha256` del archivo de entrada** (`classify`, `extract`, `analyze` y `sota`): identifica exactamente qué datos se procesaron.
 - **Con `TEMPERATURE=0` y `SEED` fijos**, repetir la consulta con el mismo modelo debería dar la misma respuesta.
 - **Los prompts exactos** se guardan en cada run.
 
@@ -244,6 +346,7 @@ Todas las variables llevan el prefijo `BIBLIO_LLM_`, para que variables genéric
 | `BIBLIO_LLM_TEMPERATURE`, `BIBLIO_LLM_SEED` | `0`, `42` | Reproducibilidad |
 | `BIBLIO_LLM_TEMPLATES_DIR`, `BIBLIO_LLM_RUNS_DIR` | `plantillas`, `runs` | Carpetas de plantillas y de resultados |
 | `BIBLIO_LLM_DEFAULT_IDIOMA`, `BIBLIO_LLM_DEFAULT_AUDIENCIA` | | Valores por defecto de `run --idioma` y `--audiencia` |
+| `BIBLIO_LLM_CONTACT_EMAIL` | | Opcional: correo para identificar las consultas a Crossref en `sota` |
 
 Si un modelo no respeta bien el esquema mientras razona, prueba con `--no-think`.
 
@@ -253,6 +356,8 @@ Con `deepseek-r1:14b` en un Mac con Apple Silicon, cada llamada tarda de unos se
 
 - `classify`: artículos × preguntas llamadas. 10 artículos × 4 preguntas = 40.
 - `extract`: 2 llamadas por artículo (ficha + verificador) + 3 (temas, vacíos, síntesis). 12 artículos ≈ 27.
+- `analyze`: artículos con PDF × preguntas. 10 artículos × 4 preguntas = 40 (prompts largos: cada una tarda más que en `classify`).
+- `sota`: fichas nuevas + outline + claims + una por sección + 1–2 verificaciones + las secciones corregidas. Con 4 secciones ≈ 10–15.
 
 Prueba siempre primero con `--limit 3`.
 
@@ -270,7 +375,9 @@ src/biblio_llm/
 ├── runner.py                carpeta del run, ejecución y meta.json
 ├── validation.py            validación (equivale a validate_outputs.py del curso)
 ├── classify.py              cribado YES/NO de abstracts; lectura de .xlsx y .csv
-└── extract.py               fichas, tabla, temas, vacíos, matriz, síntesis y entrega
+├── extract.py               fichas, tabla, temas, vacíos, matriz, síntesis y entrega
+├── analyze.py               discriminador, PDFs y preguntas abiertas (M5, fase A)
+└── sota.py                  metadatos, outline, claims, borrador, verificador, APA (M5, fase B)
 ```
 
 ## Desarrollo

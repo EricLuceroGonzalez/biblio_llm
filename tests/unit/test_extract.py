@@ -159,6 +159,10 @@ def test_full_pipeline_three_papers(settings, tmp_path) -> None:
     assert f2["source"]["doi"] == ""  # el título en la columna DOI se descarta
     table = (run / "tabla_comparativa.md").read_text()
     assert ex.check_table(table) == [] and len(table.splitlines()) == 5
+    csv_table = pd.read_csv(run / "tabla_comparativa.csv", encoding="utf-8-sig")
+    assert list(csv_table.columns) == ex.TABLE_COLUMNS and len(csv_table) == 3
+    assert csv_table["keywords"][0] == "nurse rostering; Genetic Algorithms; tabu"
+    assert csv_table["key_result"][0] == "Reduces overtime by 12%."
     matrix = (run / "matriz_cobertura.md").read_text()
     assert "| Tema \\ Método | Metaheuristic | Hybrid |" in matrix
     assert "| Overtime | P02 | P03 |" in matrix
@@ -203,6 +207,7 @@ def test_entrega(settings, tmp_path) -> None:
         "fichas/P03.json",
         "matriz_cobertura.md",
         "sintesis.md",
+        "tabla_comparativa.csv",
         "tabla_comparativa.md",
     ]
     readme = (dest / "README.md").read_text()

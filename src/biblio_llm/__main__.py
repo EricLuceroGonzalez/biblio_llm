@@ -15,7 +15,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from biblio_llm import __version__, classify, extract  # con el resto de imports
+from biblio_llm import __version__, analyze, classify, extract, sota
 from biblio_llm.config import get_settings
 from biblio_llm.logging_setup import setup_logging
 from biblio_llm.ollama_client import OllamaClient, OllamaError
@@ -62,6 +62,8 @@ def _parser() -> argparse.ArgumentParser:
     v.add_argument("run_dir", type=Path)
     classify.add_parser(sub)
     extract.add_parser(sub)
+    analyze.add_parser(sub)
+    sota.add_parser(sub)
     return p
 
 
@@ -92,6 +94,10 @@ def main(argv: list[str] | None = None) -> int:
         return classify.run_cli(args, settings)
     if args.command == "extract":
         return extract.run_cli(args, settings)
+    if args.command == "analyze":
+        return analyze.run_cli(args, settings)
+    if args.command == "sota":
+        return sota.run_cli(args, settings)
 
     client = OllamaClient(settings)
 

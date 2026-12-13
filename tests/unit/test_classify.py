@@ -62,7 +62,7 @@ def test_excel_with_empty_abstract(settings, questions, tmp_path) -> None:
                 {"answer": "yes", "explanation": "nurse rostering"},
             ],
         )
-        summary = cl.classify(settings, xlsx, questions)
+        summary = cl.classify(settings, xlsx, questions, fmt="detallado")
         body = json.loads(mock.calls[1].request.body)
     assert body["format"] == cl.ANSWER_SCHEMA
     assert body["messages"][0]["content"] == cl.SYSTEM_PROMPT
@@ -71,6 +71,8 @@ def test_excel_with_empty_abstract(settings, questions, tmp_path) -> None:
     assert list(out["Does it use a metaheuristic?"]) == ["YES", "SKIPPED"]
     assert list(out["Is it about nurses?"]) == ["YES", "SKIPPED"]
     assert out["Is it about nurses? (motivo)"][1] == "abstract vacío"
+    csv_out = pd.read_csv(summary.run_dir / cl.CSV_NAME, encoding="utf-8-sig")
+    assert csv_out.equals(out)
     assert summary.counts["Is it about nurses?"] == {
         "YES": 1,
         "NO": 0,
@@ -104,8 +106,9 @@ def test_biblio_search_csv_and_retry(settings, questions, tmp_path) -> None:
         )
         summary = cl.classify(settings, csv_file, questions)
     out = pd.read_excel(summary.output)
-    assert out["Does it use a metaheuristic?"][0] == "NO"  # falló y reintentó
-    assert out["Is it about nurses?"][0] == "ERROR"  # falló dos veces
+    # formato "curso": respuesta y motivo en la misma celda
+    assert out["Does it use a metaheuristic?"][0] == "NO - x"  # falló y reintentó
+    assert out["Is it about nurses?"][0].startswith("Error: ")  # falló dos veces
     assert summary.counts["Is it about nurses?"]["ERROR"] == 1
 
 

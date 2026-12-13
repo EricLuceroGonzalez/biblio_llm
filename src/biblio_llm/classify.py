@@ -42,6 +42,7 @@ from biblio_llm.runner import new_run_dir
 logger = logging.getLogger(__name__)
 
 OUTPUT_NAME = "articulos_clasificado_abstract.xlsx"
+CSV_NAME = "articulos_clasificado_abstract.csv"
 FORMATS = ("curso", "detallado")
 
 # Nombres de columna aceptados (Excel del curso, biblio-search, variantes comunes)
@@ -286,6 +287,8 @@ def classify(
             out[f"{question} (motivo)"] = [r.explanation for r in results[question]]
     output = run_dir / OUTPUT_NAME
     out.to_excel(output, index=False)
+    # Copia en CSV para leerla sin Excel (utf-8-sig: Excel respeta los acentos)
+    out.to_csv(run_dir / CSV_NAME, index=False, encoding="utf-8-sig")
 
     counts = {
         q: {
@@ -303,7 +306,7 @@ def classify(
             "abstract_column": abstract_col,
             "title_column": title_col,
         },
-        "output": {"file": OUTPUT_NAME, "format": fmt},
+        "output": {"file": OUTPUT_NAME, "csv": CSV_NAME, "format": fmt},
         "model": settings.model,
         "model_digest": digest,
         "options": {

@@ -704,6 +704,22 @@ def table_markdown(fichas: list[dict[str, Any]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def table_csv(fichas: list[dict[str, Any]], path: Path) -> None:
+    """La misma tabla comparativa en CSV (keywords separadas por ``; ``)."""
+    source = {c: c for c in TABLE_COLUMNS} | {"key_result": "results"}
+    rows = [
+        {
+            c: "; ".join(v) if isinstance(v := f[source[c]], list) else v
+            for c in TABLE_COLUMNS
+        }
+        for f in fichas
+    ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(rows, columns=TABLE_COLUMNS).to_csv(
+        path, index=False, encoding="utf-8-sig"
+    )
+
+
 def check_table(text: str) -> list[str]:
     """Problemas de la tabla: cabecera distinta de ``TABLE_COLUMNS`` o filas cojas."""
     rows = [
@@ -1114,6 +1130,7 @@ def extract(
     table = table_markdown(s.fichas)
     s.table_problems = check_table(table)
     _write(run_dir / "tabla_comparativa.md", table)
+    table_csv(s.fichas, run_dir / "tabla_comparativa.csv")
 
     if group and not s.interrupted:
         if len(s.fichas) < MIN_FICHAS_GRUPOS:
@@ -1169,7 +1186,12 @@ def extract(
 
 
 # ------------------------------------------------------------------ entrega
-ENTREGA_FILES = ["tabla_comparativa.md", "matriz_cobertura.md", "sintesis.md"]
+ENTREGA_FILES = [
+    "tabla_comparativa.md",
+    "tabla_comparativa.csv",
+    "matriz_cobertura.md",
+    "sintesis.md",
+]
 
 
 def _check_item(ok: bool | None, text: str) -> str:
@@ -1237,6 +1259,7 @@ def entrega_readme(
         + ", ".join(f"{f['paper_id']}.json" for f in s.fichas[:3])
         + (" …" if n > 3 else ""),
         "├── tabla_comparativa.md",
+        "├── tabla_comparativa.csv   la misma tabla, para abrir en Excel/Numbers",
         "├── matriz_cobertura.md",
         "└── sintesis.md            temas derivados + vacíos + síntesis",
         "```",

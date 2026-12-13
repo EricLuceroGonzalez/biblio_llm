@@ -9,7 +9,10 @@ from tests.conftest import URL
 
 def _params():
     return RunParams(
-        "Personnel scheduling using metaheuristics", "español", "doctorandos"
+        tema="Personnel scheduling using metaheuristics",
+        rol="investigadores y estudiantes de doctorado",
+        idioma="español",
+        audiencia="doctorandos",
     )
 
 
