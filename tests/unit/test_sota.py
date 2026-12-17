@@ -149,7 +149,9 @@ def fake_services(mock, log, sections=None, issues=None, crossref_title=None):
             if sections and title in sections:
                 content = sections[title](user)
             else:
-                content = {"paragraphs": [paragraph(), paragraph("[P03]")]}
+                body = "COMPARATIVE section" in user
+                paras = [paragraph(), paragraph("[P03]")]
+                content = {"paragraphs": paras + ([paragraph("[P02]")] if body else [])}
         else:  # verificador
             content = {"issues": issues.pop(0) if issues else []}
         return 200, {}, json.dumps({"message": {"content": json.dumps(content)}})
@@ -228,6 +230,7 @@ def test_full_pipeline_with_correction(settings, tmp_path) -> None:
             settings,
             run,
             objetivo="Review nurse rostering methods.",
+            alcance="Hospitals, 2015–2025, peer-reviewed only.",
             entrega=entrega,
             command="biblio-llm sota x",
         )
@@ -237,13 +240,27 @@ def test_full_pipeline_with_correction(settings, tmp_path) -> None:
     # 3 fichas + outline + claims + 4 secciones + verif + 1 corrección + verif
     assert len(log) == 12
     r = s.run_dir
+    prompts = [b["messages"][1]["content"] for b in log]
+    outline_prompt = next(u for u in prompts if "Build an outline" in u)
+    assert "scope (what is in and out): Hospitals, 2015–2025" in outline_prompt
+    body_prompt = next(u for u in prompts if "section title: Metaheuristics" in u)
+    assert "Write 3–6 paragraphs" in body_prompt
+    assert "- previous section: Introduction (o)" in body_prompt
+    assert "transition sentence" in body_prompt
+    outline_md = (r / "drafting" / "outline.md").read_text()
+    assert "**Principio de organización:** hybrid" in outline_md
+    assert "**Alcance:** Hospitals" in outline_md
+    secciones = sorted(x.name for x in (r / "drafting" / "secciones").iterdir())
+    assert secciones[:2] == ["S1_introduction.md", "S2_metaheuristics.md"]
+    estilo = (r / "qa" / "decisiones_estilo.md").read_text()
+    assert "- nurse rostering (3)" in estilo
     claims = json.loads((r / "drafting" / "claims.json").read_text())["claims"]
     assert claims[0]["id"] == "C01" and claims[-1]["status"] == "UNSUPPORTED"
     ficha = json.loads((r / "corpus" / "fichas_json" / "P01.json").read_text())
     assert ficha["full_text_findings"] == {Q: "Real hospital data."}
     p2 = json.loads((r / "corpus" / "fichas_json" / "P02.json").read_text())
     assert p2["full_text_findings"] == {}
-    draft = (r / "drafting" / "borrador.md").read_text()
+    draft = (r / "drafting" / "borrador_completo.md").read_text()
     assert draft.startswith("# Nurse rostering: a review")
     assert "## Exact methods" in draft and "## References" in draft
     assert "[P01] Pérez, A. M., Li, J.-P., & WHO Consortium (2022)." in draft
@@ -254,6 +271,7 @@ def test_full_pipeline_with_correction(settings, tmp_path) -> None:
     assert refs[1].startswith("[P02] [MISSING: authors] (2021)")
     issues = (r / "qa" / "issues.md").read_text()
     assert "Repeats the same idea." in issues and "P02: sin DOI" in issues
+    assert "### Issues" in issues and "### Suggested fixes" in issues
     meta = json.loads((r / "meta.json").read_text())
     assert meta["command"] == "biblio-llm sota x" and meta["issues_round2"] == 0
     names = sorted(p.name for p in entrega.iterdir())
@@ -274,7 +292,12 @@ def test_full_pipeline_with_correction(settings, tmp_path) -> None:
     readme = (entrega / "README.md").read_text()
     assert "biblio-llm analyze in.xlsx --pdfs pdfs" in readme
     assert "- [x] Todos los IDs citados aparecen en la bibliografía." in readme
-    assert "- [ ] La bibliografía se generó sin inventar datos (hay campos" in readme
+    assert "- [ ] La bibliografía se generó desde metadatos reales" in readme
+    assert "- [x] El texto compara enfoques; no es un párrafo por paper." in readme
+    assert "- [x] Introducción 1–2 párrafos, secciones principales 3–6" in readme
+    assert "**Alcance:** Hospitals" in readme
+    assert "solo 3 artículos" in readme  # aviso de corpus pequeño
+    assert "zip -r M5_entrega.zip M5_entrega" in readme
     with pytest.raises(ClassifyError, match="no está vacía"):
         so.sota(settings, run, objetivo="o", entrega=entrega)
 
@@ -327,6 +350,7 @@ def test_manual_metadata_and_cli(settings, tmp_path, capsys) -> None:
         input=run / so.ANALYSIS_XLSX,
         objetivo="o",
         estructura="tematico",
+        alcance="",
         fichas=None,
         metadata=meta,
         crossref=True,
@@ -353,3 +377,29 @@ def test_needs_two_papers(settings, tmp_path) -> None:
     run = analysis_run(tmp_path, n=1)
     with pytest.raises(ClassifyError, match="al menos 2"):
         so.sota(settings, run, objetivo="o")
+
+
+def test_catalog_paragraphs_and_corpus() -> None:
+    assert so.is_catalog(["A [P01].", "B [P02].", "C [P03]."])
+    assert not so.is_catalog(["A [P01, P02].", "B [P03]."])
+    assert not so.is_catalog(["A [P01].", "B [P01]."])  # mismo artículo
+    assert not so.is_catalog(["A [P01]."])
+    sections = [
+        {"title": "Intro", "role": "intro", "paragraphs": ["x [P01]."]},
+        {
+            "title": "Body",
+            "role": "body",
+            "paragraphs": ["A [P01].", "B [P02].", "C [P03]."],
+        },
+        {"title": "Short", "role": "body", "paragraphs": ["A [P01, P02]."]},
+    ]
+    issues = so.code_issues(sections, set(IDS), [], 800)
+    assert [(x.section, x.kind) for x in issues] == [
+        ("Body", "catalog"),
+        ("Short", "other"),
+    ]
+    assert "tiene 1 párrafos (la guía pide 3–6" in issues[1].description
+    assert "solo 3" in so.corpus_warning(3)
+    assert "primera versión" in so.corpus_warning(5)
+    assert so.corpus_warning(8) == ""
+    assert "máx. 15" in so.corpus_warning(16)

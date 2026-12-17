@@ -71,7 +71,7 @@ from biblio_llm.extract import (
     schema_errors,
 )
 from biblio_llm.ollama_client import OllamaClient, OllamaError
-from biblio_llm.runner import new_run_dir
+from biblio_llm.runner import new_run_dir, slugify
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +85,8 @@ ESTRUCTURAS = {
 SECCIONES = (3, 6)
 CLAIMS = (8, 15)
 PALABRAS = (600, 1200)
+CORPUS = (6, 10)  # Guía Práctica, paso 0: ideal 6–10 (4–5 para empezar)
+PARRAFOS = {"intro": (1, 2), "body": (3, 6), "synthesis": (1, 2)}  # paso 5
 METADATA_COLUMNS = [
     "paper_id",
     "authors",
@@ -105,6 +107,9 @@ ISSUE_TYPES = [
     "contradiction",
     "inconsistent_term",
     "redundancy",
+    "catalog",
+    "missing_transition",
+    "logic_gap",
     "other",
 ]
 
@@ -213,19 +218,27 @@ def outline_system() -> str:
     )
 
 
-def outline_user(objetivo: str, estructura: str, records: list[dict[str, Any]]) -> str:
+def outline_user(
+    objetivo: str,
+    estructura: str,
+    records: list[dict[str, Any]],
+    alcance: str = "",
+) -> str:
     return (
         f"Build an outline with a title and {SECCIONES[0]}–{SECCIONES[1]} sections, "
         "each with an objective and 2–4 bullets.\n"
         "- The first section is the introduction (scope and motivation).\n"
         "- The middle sections must COMPARE approaches across papers, following "
-        "the organization principle; never one section per paper.\n"
+        "the organization principle; never one section per paper. Prefer 1–2 "
+        "middle sections: the whole review must stay within "
+        f"{PALABRAS[0]}–{PALABRAS[1]} words.\n"
         "- The last section is a synthesis with cross-cutting patterns and 1–2 "
         "research gaps.\n"
         "- papers: the paper_id values each section draws on (all papers for the "
         "introduction and the synthesis).\n\n"
         f"INPUT:\n- objective of the review: {objetivo}\n"
-        f"- organization principle: {ESTRUCTURAS[estructura]}\n"
+        + (f"- scope (what is in and out): {alcance}\n" if alcance else "")
+        + f"- organization principle: {ESTRUCTURAS[estructura]}\n"
         f"- paper records:\n{json.dumps(records, ensure_ascii=False, indent=2)}"
     )
 
@@ -270,32 +283,48 @@ def section_user(
     records: list[dict[str, Any]],
     claims: list[dict[str, Any]],
     unsupported: list[dict[str, Any]],
+    alcance: str = "",
+    previous: str = "",
 ) -> str:
     role_text = {
         "intro": "This is the INTRODUCTION: scope, motivation and how the review "
         "is organized.",
-        "body": "This is a COMPARATIVE section: contrast the approaches, say what "
-        "each line of work shows, and end with a one-sentence mini-conclusion.",
+        "body": "This is a COMPARATIVE section. Organize each paragraph around one "
+        "approach or aspect and contrast several papers in it; never write one "
+        "paragraph per paper (no catalogue). Open with a transition sentence that "
+        "links to the previous section and end with a one-sentence "
+        "mini-conclusion.",
         "synthesis": "This is the final SYNTHESIS: cross-cutting patterns and 1–2 "
-        "research gaps, each with the evidence that reveals it.",
+        "research gaps, each with the evidence that reveals it. Open with a "
+        "transition that summarizes what the previous sections showed.",
     }[role]
-    text = (
-        f"{role_text}\nWrite {paragraphs[0]}–{paragraphs[1]} paragraphs, about "
-        f"{words} words in total.\n\n"
-        f"INPUT:\n- section title: {section['title']}\n"
-        f"- section objective: {section['objective']}\n"
-        f"- points to cover: {'; '.join(section['bullets'])}\n"
-        "- relevant papers (records):\n"
-        f"{json.dumps(records, ensure_ascii=False, indent=2)}\n"
-        f"- relevant claims:\n{json.dumps(claims, ensure_ascii=False, indent=2)}"
-    )
+    lines = [
+        role_text,
+        f"Write {paragraphs[0]}–{paragraphs[1]} paragraphs, about {words} words "
+        "in total.",
+        "",
+        "INPUT:",
+        f"- section title: {section['title']}",
+        f"- section objective: {section['objective']}",
+        f"- points to cover: {'; '.join(section['bullets'])}",
+    ]
+    if alcance and role == "intro":
+        lines.append(f"- scope of the review (what is in and out): {alcance}")
+    if previous:
+        lines.append(f"- previous section: {previous}")
+    lines += [
+        "- relevant papers (records):",
+        json.dumps(records, ensure_ascii=False, indent=2),
+        "- relevant claims:",
+        json.dumps(claims, ensure_ascii=False, indent=2),
+    ]
     if unsupported:
-        text += (
-            "\n- UNSUPPORTED claims (never state them as facts; you may only "
-            "mention them as open questions):\n"
-            + json.dumps([c["text"] for c in unsupported], ensure_ascii=False)
-        )
-    return text
+        lines += [
+            "- UNSUPPORTED claims (never state them as facts; you may only "
+            "mention them as open questions):",
+            json.dumps([c["text"] for c in unsupported], ensure_ascii=False),
+        ]
+    return "\n".join(lines)
 
 
 def verifier_system() -> str:
@@ -309,7 +338,9 @@ def verifier_user(draft: str, ids: list[str], sections: list[str]) -> str:
     return (
         "Check: (i) claims without citation, (ii) citations that are not in the "
         "list of available IDs, (iii) internal contradictions, (iv) inconsistent "
-        "terms, (v) redundancy.\n"
+        "terms, (v) redundancy, (vi) catalogue style (one paragraph per paper "
+        "instead of comparing approaches), (vii) comparative sections without a "
+        "transition or a closing mini-conclusion, (viii) logical jumps.\n"
         "- section: the exact title of the section where the problem is, or "
         '"global".\n'
         "- suggested_fix: a short fix, not a full rewrite.\n"
@@ -623,6 +654,28 @@ def code_issues(
             ids,
         )
         issues += [Issue(sec["title"], "uncited_claim", p) for p in problems]
+        low, high = PARRAFOS[sec["role"]]
+        n = len(sec["paragraphs"])
+        if not low <= n <= high:
+            issues.append(
+                Issue(
+                    sec["title"],
+                    "other",
+                    f"tiene {n} párrafos (la guía pide {low}–{high} en esta sección)",
+                    f"escribe entre {low} y {high} párrafos",
+                )
+            )
+        if sec["role"] == "body" and is_catalog(sec["paragraphs"]):
+            issues.append(
+                Issue(
+                    sec["title"],
+                    "catalog",
+                    "cada párrafo habla de un solo artículo: es un catálogo, no "
+                    "una comparación",
+                    "organiza los párrafos por enfoque y compara varios "
+                    "artículos en cada uno",
+                )
+            )
     for title, cid in unsupported_in_text(sections, unsupported):
         issues.append(
             Issue(
@@ -643,6 +696,15 @@ def code_issues(
             )
         )
     return issues
+
+
+def is_catalog(paragraphs: list[str]) -> bool:
+    """Texto tipo catálogo: ≥2 párrafos y cada uno cita un único artículo distinto."""
+    cited = [set(cited_ids(p)) for p in paragraphs]
+    cited = [c for c in cited if c]
+    if len(cited) < 2 or any(len(c) != 1 for c in cited):
+        return False
+    return len(set().union(*cited)) == len(cited)
 
 
 def _section_for(name: str, titles: list[str]) -> str:
@@ -725,6 +787,8 @@ class SotaSummary:
     missing_refs: list[str] = field(default_factory=list)
     entrega: Path | None = None
     error: str = ""
+    alcance: str = ""
+    corpus_warning: str = ""
 
     @property
     def ok(self) -> bool:
@@ -761,18 +825,15 @@ def _loose(paragraphs: tuple[int, int]) -> tuple[int, int]:
 
 
 def _budget(roles: list[str]) -> list[tuple[tuple[int, int], int]]:
-    """(párrafos, palabras) por sección para quedar en torno a 900 palabras."""
+    """(párrafos, palabras) por sección para quedar en torno a 900 palabras.
+
+    Párrafos según la Guía Práctica (paso 5): introducción 1–2, secciones
+    principales 3–6 y síntesis 1–2.
+    """
     body = max(1, roles.count("body"))
-    per_body = max(150, (900 - 120 - 160) // body)
-    out = []
-    for role in roles:
-        if role == "intro":
-            out.append(((1, 2), 120))
-        elif role == "synthesis":
-            out.append(((1, 2), 160))
-        else:
-            out.append(((2, 4) if per_body < 250 else (3, 5), per_body))
-    return out
+    per_body = max(180, (900 - 120 - 160) // body)
+    words = {"intro": 120, "synthesis": 160, "body": per_body}
+    return [(PARRAFOS[role], words[role]) for role in roles]
 
 
 def draft_markdown(
@@ -788,8 +849,41 @@ def draft_markdown(
     return "\n".join(lines)
 
 
-def outline_markdown(outline: dict[str, Any]) -> str:
+def corpus_warning(n: int) -> str:
+    """Aviso si el corpus se sale de lo que recomienda la Guía Práctica (paso 0)."""
+    if n < 4:
+        return (
+            f"solo {n} artículos: la guía recomienda {CORPUS[0]}–{CORPUS[1]} "
+            "(4–5 para empezar); la comparación quedará muy limitada"
+        )
+    if n < CORPUS[0]:
+        return (
+            f"{n} artículos: válido para una primera versión, pero la guía "
+            f"recomienda {CORPUS[0]}–{CORPUS[1]}"
+        )
+    if n > 15:
+        return (
+            f"{n} artículos: la guía recomienda {CORPUS[0]}–{CORPUS[1]} (máx. 15); "
+            "con tantos, el borrador de 600–1200 palabras citará cada uno muy poco"
+        )
+    return ""
+
+
+def outline_markdown(
+    outline: dict[str, Any],
+    objetivo: str = "",
+    estructura: str = "",
+    alcance: str = "",
+) -> str:
     lines = [f"# {outline['title']}", ""]
+    if objetivo:
+        lines += [f"- **Objetivo:** {objetivo}"]
+    if alcance:
+        lines += [f"- **Alcance:** {alcance}"]
+    if estructura:
+        lines += [f"- **Principio de organización:** {ESTRUCTURAS[estructura]}"]
+    if len(lines) > 2:
+        lines.append("")
     for n, s in enumerate(outline["sections"], start=1):
         lines += [f"## {n}. {s['title']}", "", f"*Objetivo:* {s['objective']}", ""]
         lines += [f"- {b}" for b in s["bullets"]]
@@ -859,13 +953,25 @@ def _draft_section(
     # amplios para no gastar reintentos en un párrafo de más o de menos.
     schema = section_schema(_loose(budget[0]))
     suffix = "_revision" if feedback else ""
+    previous = ""
+    if s.outline and n > 1:
+        prev = s.outline["sections"][n - 2]
+        previous = f"{prev['title']} ({prev['objective']})"
     return _ask_checked(
         client,
         s.run_dir / "prompts" / f"seccion_{n}{suffix}.txt",
         section_system(),
         lambda fb: _with_feedback(
             section_user(
-                section, role, budget[0], budget[1], subset, relevant, unsupported
+                section,
+                role,
+                budget[0],
+                budget[1],
+                subset,
+                relevant,
+                unsupported,
+                alcance=s.alcance,
+                previous=previous,
             ),
             "\n".join(x for x in (feedback, fb) if x),
         ),
@@ -881,6 +987,7 @@ def sota(
     *,
     objetivo: str,
     estructura: str = "hibrido",
+    alcance: str = "",
     fichas_dir: Path | None = None,
     metadata_path: Path | None = None,
     use_crossref: bool = True,
@@ -909,7 +1016,10 @@ def sota(
             f"ejecuta `ollama pull {settings.model}`"
         )
     run_dir = new_run_dir(settings.runs_dir, f"sota {xlsx.stem}")
-    s = SotaSummary(run_dir, papers=len(papers))
+    s = SotaSummary(run_dir, papers=len(papers), alcance=alcance)
+    s.corpus_warning = corpus_warning(len(papers))
+    if s.corpus_warning:
+        logger.warning(s.corpus_warning)
 
     # 1. Metadatos reales
     if metadata_path is not None:
@@ -962,7 +1072,9 @@ def sota(
         client,
         run_dir / "prompts" / "outline.txt",
         outline_system(),
-        lambda fb: _with_feedback(outline_user(objetivo, estructura, all_records), fb),
+        lambda fb: _with_feedback(
+            outline_user(objetivo, estructura, all_records, alcance), fb
+        ),
         OUTLINE_SCHEMA,
         lambda d: validate_outline(d, set(ids)),
         "outline",
@@ -971,7 +1083,10 @@ def sota(
         s.error = "el outline no superó las comprobaciones"
         _finish(s, settings, digest, xlsx, objetivo, estructura, meta_rows, command)
         return s
-    _write(run_dir / "drafting" / "outline.md", outline_markdown(s.outline))
+    _write(
+        run_dir / "drafting" / "outline.md",
+        outline_markdown(s.outline, objetivo, estructura, alcance),
+    )
 
     logger.info("Claims…")
     s.claims, s.claims_check = _ask_checked(
@@ -999,6 +1114,10 @@ def sota(
     ]
     s.claims = {"claims": claims}
     _write_json(run_dir / "drafting" / "claims.json", s.claims)
+    _write(
+        run_dir / "qa" / "decisiones_estilo.md",
+        decisiones_markdown(s, objetivo, estructura, all_records),
+    )
     unsupported = [c for c in claims if c["status"] == "UNSUPPORTED"]
 
     # 4. Secciones
@@ -1083,26 +1202,34 @@ def sota(
     return s
 
 
-def issues_markdown(s: SotaSummary) -> str:
-    def block(issues: list[Issue]) -> list[str]:
-        if not issues:
-            return ["Sin problemas."]
-        return [
-            f"- **{x.section}** · `{x.kind}` ({x.source}): {x.description}"
-            + (f"\n  - Corrección sugerida: {x.fix}" if x.fix else "")
-            for x in issues
-        ]
+def _issues_block(issues: list[Issue]) -> list[str]:
+    """Formato de salida de la plantilla 7.4: Issues + Suggested fixes."""
+    if not issues:
+        return ["Sin problemas."]
+    lines = ["### Issues", ""]
+    lines += [
+        f"- **{x.section}** · `{x.kind}` ({x.source}): {x.description}" for x in issues
+    ]
+    fixes = [x for x in issues if x.fix]
+    if fixes:
+        lines += ["", "### Suggested fixes (sin reescritura completa)", ""]
+        lines += [f"- **{x.section}**: {x.fix}" for x in fixes]
+    return lines
 
+
+def issues_markdown(s: SotaSummary) -> str:
     lines = [
         "# Issues: verificación y correcciones",
         "",
         "Verificador = plantilla 7.4 de la Guía Operativa (LLM, no reescribe) + "
-        "comprobaciones con código (citas que no existen, párrafos sin cita, "
-        "claims UNSUPPORTED afirmados como hechos, número de palabras).",
+        "comprobaciones con código: citas a IDs que no existen, párrafos sin cita, "
+        "claims UNSUPPORTED afirmados como hechos, párrafos por sección (guía: "
+        "1–2 / 3–6 / 1–2), texto tipo catálogo y número de palabras "
+        f"({PALABRAS[0]}–{PALABRAS[1]}).",
         "",
         "## Ronda 1: problemas detectados",
         "",
-        *block(s.round1),
+        *_issues_block(s.round1),
         "",
         "## Correcciones aplicadas",
         "",
@@ -1110,7 +1237,11 @@ def issues_markdown(s: SotaSummary) -> str:
         "",
         "## Ronda 2: problemas que quedan",
         "",
-        *(block(s.round2) if s.corrections else ["No hizo falta una segunda ronda."]),
+        *(
+            _issues_block(s.round2)
+            if s.corrections
+            else ["No hizo falta una segunda ronda."]
+        ),
         "",
     ]
     if s.metadata_warnings:
@@ -1121,6 +1252,39 @@ def issues_markdown(s: SotaSummary) -> str:
         "- [ ] He leído el borrador completo y las citas corresponden a lo que "
         "dice cada artículo.",
         "- [ ] *(añade aquí tus correcciones a mano, si las hiciste)*",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def decisiones_markdown(
+    s: SotaSummary, objetivo: str, estructura: str, records: list[dict[str, Any]]
+) -> str:
+    """``qa/decisiones_estilo.md`` (Guía Operativa §8): reglas de redacción usadas."""
+    counts: dict[str, int] = {}
+    for r in records:
+        for k in r.get("keywords", []):
+            counts[k] = counts.get(k, 0) + 1
+    terms = sorted(counts, key=lambda k: (-counts[k], k.lower()))[:12]
+    lines = [
+        "# Decisiones de estilo",
+        "",
+        f"- **Objetivo:** {objetivo}",
+        *([f"- **Alcance:** {s.alcance}"] if s.alcance else []),
+        f"- **Principio de organización:** {ESTRUCTURAS[estructura]}",
+        "- **Idioma y tono:** inglés, académico neutro, sin relleno.",
+        "- **Citas:** por ID `[Pxx]` en `borrador.md`; versión con citas APA "
+        "(Autor, año) en `borrador_citas_APA.md`.",
+        "- **Bibliografía:** APA 7, formateada con código desde `metadata.csv` "
+        "(nunca por el modelo). Campos ausentes marcados `[MISSING: …]`.",
+        "- **Longitud:** "
+        f"{PALABRAS[0]}–{PALABRAS[1]} palabras; introducción 1–2 párrafos, "
+        "secciones principales 3–6, síntesis 1–2.",
+        "- **Claims UNSUPPORTED:** solo como pregunta abierta, nunca como afirmación.",
+        "",
+        "## Terminología (keywords normalizadas de las fichas)",
+        "",
+        *([f"- {k} ({counts[k]})" for k in terms] or ["- (sin keywords)"]),
         "",
     ]
     return "\n".join(lines)
@@ -1145,7 +1309,7 @@ def _finish(
         s.missing_refs = sorted(set(cited_ids(all_text)) - set(meta))
         s.words = word_count(all_text)
         _write(
-            run_dir / "drafting" / "borrador.md",
+            run_dir / "drafting" / "borrador_completo.md",
             draft_markdown(s.outline["title"], s.sections, refs),
         )
         apa = [
@@ -1164,8 +1328,9 @@ def _finish(
             ),
         )
         for sec in s.sections:
+            name = f"S{sec['n']}_{slugify(sec['title'], 30)}.md"
             _write(
-                run_dir / "drafting" / "secciones" / f"S{sec['n']}.md",
+                run_dir / "drafting" / "secciones" / name,
                 f"## {sec['title']}\n\n" + "\n\n".join(sec["paragraphs"]) + "\n",
             )
     _write(run_dir / "qa" / "issues.md", issues_markdown(s))
@@ -1177,6 +1342,7 @@ def _finish(
             "command": command,
             "input": {"path": str(xlsx), "sha256": _sha256(xlsx)},
             "objective": objetivo,
+            "scope": s.alcance,
             "structure": estructura,
             "model": settings.model,
             "model_digest": digest,
@@ -1186,6 +1352,7 @@ def _finish(
                 "seed": settings.seed,
             },
             "papers": s.papers,
+            "corpus_warning": s.corpus_warning,
             "fichas_reused": s.reused,
             "words": s.words,
             "issues_round1": len(s.round1),
@@ -1197,6 +1364,10 @@ def _finish(
 
 
 # ------------------------------------------------------------------ entrega
+def _final_issues(s: SotaSummary) -> list[Issue]:
+    return s.round2 if s.corrections else s.round1
+
+
 def entrega_readme(
     s: SotaSummary,
     name: str,
@@ -1207,34 +1378,28 @@ def entrega_readme(
 ) -> str:
     claims = (s.claims or {}).get("claims", [])
     supported = [c for c in claims if c["status"] == "SUPPORTED"]
+    final = _final_issues(s)
+    kinds = {x.kind for x in final}
     headings_ok = bool(s.outline) and [sec["title"] for sec in s.sections] == [
         x["title"] for x in s.outline["sections"]
     ]
-    uncited = [
-        x
-        for x in s.round2 or s.round1
-        if x.source == "código" and "cita" in x.description
-    ]
-    unsupported_used = [
-        x
-        for x in (s.round2 if s.corrections else s.round1)
-        if "UNSUPPORTED" in x.description
-    ]
+    uncited = [x for x in final if x.source == "código" and "cita" in x.description]
+    unsupported_used = [x for x in final if "UNSUPPORTED" in x.description]
     missing_meta = [w for w in s.metadata_warnings if "faltan" in w or "sin DOI" in w]
+    paragraphs_ok = not [x for x in final if "párrafos (la guía" in x.description]
+    steps = analysis.get("filter_steps") or []
+    corpus = f"- **Corpus:** {s.papers} artículos que cumplen `discriminador.txt`"
+    if steps:
+        corpus += " (" + " → ".join(f"{c}: {n}" for c, n in steps) + ")"
     lines = [
         f"# Módulo 5 — Entrega {name}",
         "",
         "## Contexto",
         "",
         f"- **Objetivo del estado del arte:** {objetivo}",
-        f"- **Principio de organización:** {estructura}",
-        f"- **Corpus:** {s.papers} artículos que cumplen `discriminador.txt`"
-        + (
-            f" ({' → '.join(f'{c}: {n}' for c, n in analysis.get('filter_steps', []))})"
-            if analysis.get("filter_steps")
-            else ""
-        )
-        + ".",
+        *([f"- **Alcance:** {s.alcance}"] if s.alcance else []),
+        f"- **Principio de organización:** {ESTRUCTURAS[estructura]}",
+        corpus + ".",
         f"- **Modelo:** `{analysis.get('model', '')}` en local con Ollama "
         "(temperature 0, seed 42).",
         f"- **Borrador:** {s.words} palabras, {len(s.sections)} secciones, "
@@ -1242,41 +1407,38 @@ def entrega_readme(
         "",
         "## Cómo se ejecutó",
         "",
-        "Con la herramienta `biblio-llm` (comandos `classify`, `analyze` y `sota`):",
+        "Con la herramienta `biblio-llm` (equivale a `resumir_articulos_ollama.py` "
+        "para la fase A y a las plantillas 7.1–7.5 para la fase B):",
         "",
         "```bash",
         analysis.get("command") or "biblio-llm analyze …",
         command or "biblio-llm sota …",
         "```",
         "",
-        "1. **Fase A** (`analyze`): filtro con `discriminador.txt` sobre la salida del "
-        "Módulo 4; PDF de cada artículo (primeras "
+        "1. **Fase A** (`analyze`): filtro con `discriminador.txt` sobre la salida "
+        "del Módulo 4; PDF de cada artículo (primeras "
         f"{analysis.get('max_pages', 10)} páginas, "
-        f"máx. {analysis.get('max_chars', 15000)} "
-        "caracteres) y preguntas abiertas de `clasificador_articulo.txt` → "
-        "`articulos_clasificacion_final.xlsx`.",
-        "2. **Metadatos:** consultados en Crossref por DOI; nunca generados por "
-        "el modelo.",
-        f"3. **Fichas:** {s.reused} reutilizadas del Módulo 4, el resto extraídas del "
-        "abstract; enriquecidas con las respuestas sobre el texto completo.",
-        "4. **Outline → claims → secciones** con las plantillas 7.1–7.3, "
-        "salidas forzadas "
-        "por JSON Schema y comprobadas con código.",
-        "5. **Verificación** (7.4) + corrección de las secciones con problemas "
-        "+ segunda "
-        "verificación: ver `issues.md`.",
-        "6. **Bibliografía APA** formateada con código desde `metadata.csv` "
-        "(7.5 sin modelo: "
-        "no puede inventar datos). En el borrador las citas van por ID `[Pxx]`.",
+        f"máx. {analysis.get('max_chars', 15000)} caracteres) y preguntas abiertas "
+        "de `clasificador_articulo.txt` → `articulos_clasificacion_final.xlsx`.",
+        "2. **Metadatos** (paso 1): consultados en Crossref por DOI; nunca "
+        "generados por el modelo → `metadata.csv`.",
+        f"3. **Fichas** (paso 2): {s.reused} reutilizadas del Módulo 4, el resto "
+        "extraídas del abstract; enriquecidas con las respuestas sobre el texto "
+        "completo.",
+        "4. **Outline (7.1) → claims (7.2) → secciones (7.3)**: salidas forzadas "
+        "por JSON Schema y comprobadas con código (IDs existentes, una cita por "
+        "párrafo, párrafos por sección).",
+        "5. **Verificación (7.4)** + nueva redacción de las secciones con "
+        "problemas + segunda verificación → `issues.md`.",
+        "6. **Bibliografía APA (7.5)** formateada con código desde `metadata.csv`: "
+        "no puede inventar datos. En el borrador las citas van por ID `[Pxx]`.",
         "",
         "## Checklist (comprobado automáticamente)",
         "",
         _check_item(
             headings_ok, "La estructura (outline) coincide con el borrador final."
         ),
-        _check_item(
-            not uncited, "Cada afirmación relevante está soportada por IDs [Pxx]."
-        ),
+        _check_item(not uncited, "Cada claim importante está soportado por IDs [Pxx]."),
         _check_item(
             not unsupported_used,
             "Ningún claim UNSUPPORTED se coló como afirmación fuerte.",
@@ -1286,12 +1448,24 @@ def entrega_readme(
         ),
         _check_item(
             not missing_meta,
-            "La bibliografía se generó sin inventar datos"
+            "La bibliografía se generó desde metadatos reales, sin inventar"
             + (" (hay campos marcados [MISSING])." if missing_meta else "."),
         ),
         _check_item(
+            "catalog" not in kinds,
+            "El texto compara enfoques; no es un párrafo por paper.",
+        ),
+        _check_item(
+            "missing_transition" not in kinds,
+            "Transiciones y mini-conclusiones por sección (según el verificador).",
+        ),
+        _check_item(
+            paragraphs_ok,
+            "Introducción 1–2 párrafos, secciones principales 3–6, síntesis 1–2.",
+        ),
+        _check_item(
             None,
-            "Hay síntesis final con patrones y 1–2 vacíos razonables "
+            "Hay síntesis final con patrones y al menos 1–2 vacíos razonables "
             "(revisa la última sección).",
         ),
         _check_item(
@@ -1299,9 +1473,23 @@ def entrega_readme(
             f"Longitud {PALABRAS[0]}–{PALABRAS[1]} palabras ({s.words}).",
         ),
     ]
-    if s.metadata_warnings:
-        lines += ["", "## Avisos", "", *(f"- {w}" for w in s.metadata_warnings)]
+    warnings = [*([s.corpus_warning] if s.corpus_warning else []), *s.metadata_warnings]
+    if warnings:
+        lines += ["", "## Avisos", "", *(f"- {w}" for w in warnings)]
     lines += [
+        "",
+        "## Rúbrica (dónde se ve cada punto)",
+        "",
+        "| Puntos | Criterio | Archivo |",
+        "|---|---|---|",
+        "| 2 | Estructura clara y comparativa | `outline.md` |",
+        "| 3 | Claims respaldados, citas por ID correctas | `claims.json`, "
+        "`borrador.md` |",
+        "| 2 | Coherencia: transiciones, mini-conclusiones, sin catálogo | "
+        "`borrador.md` |",
+        "| 2 | Bibliografía desde metadatos y consistente con las citas | "
+        "`metadata.csv`, `references_APA.txt` |",
+        "| 1 | Proceso documentado | `issues.md`, este README |",
         "",
         "## Decisiones",
         "",
@@ -1309,6 +1497,12 @@ def entrega_readme(
         "- Bibliografía en APA 7. Los títulos se mantienen como en Crossref (no se "
         "fuerza *sentence case* para no romper nombres propios ni siglas).",
         "- *(añade aquí otras decisiones o correcciones manuales)*",
+        "",
+        "## Empaquetar",
+        "",
+        "```bash",
+        f"zip -r {name}.zip {name}",
+        "```",
     ]
     return "\n".join(lines) + "\n"
 
@@ -1317,7 +1511,7 @@ ENTREGA = {
     "metadata.csv": "corpus/metadata.csv",
     "outline.md": "drafting/outline.md",
     "claims.json": "drafting/claims.json",
-    "borrador.md": "drafting/borrador.md",
+    "borrador.md": "drafting/borrador_completo.md",
     "references_APA.txt": "refs/references_APA.txt",
     "issues.md": "qa/issues.md",
 }
@@ -1368,6 +1562,11 @@ def add_parser(sub: Any) -> None:
         "--objetivo", required=True, help="objetivo del estado del arte (1 frase)"
     )
     e.add_argument("--estructura", choices=list(ESTRUCTURAS), default="hibrido")
+    e.add_argument(
+        "--alcance",
+        default="",
+        help="qué entra y qué no (subtema, periodo, tipo de fuente)",
+    )
     e.add_argument("--fichas", type=Path, help="fichas del Módulo 4 para reutilizar")
     e.add_argument(
         "--metadata",
@@ -1398,6 +1597,7 @@ def run_cli(args: Any, settings: Settings) -> int:
             args.input,
             objetivo=args.objetivo,
             estructura=args.estructura,
+            alcance=args.alcance,
             fichas_dir=args.fichas,
             metadata_path=args.metadata,
             use_crossref=args.crossref,
@@ -1408,6 +1608,8 @@ def run_cli(args: Any, settings: Settings) -> int:
         print(f"✗ {exc}")
         return 2
     print(f"\nArtículos: {s.papers} (fichas reutilizadas del M4: {s.reused})")
+    if s.corpus_warning:
+        print(f"  ⚠ {s.corpus_warning}")
     for w in s.metadata_warnings:
         print(f"  ⚠ {w}")
     for name, check in (("Outline", s.outline_check), ("Claims", s.claims_check)):

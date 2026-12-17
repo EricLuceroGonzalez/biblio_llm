@@ -1,13 +1,13 @@
-ROL: Asistente de investigacion.
+ROL: Asistente de investigación.
 TEMA: {TEMA}
 AUDIENCIA: {AUDIENCIA}
 IDIOMA DE RESPUESTA: {IDIOMA}
 INSTRUCCIONES:
-Elabora la ficha del tema de investigacion:
+Elabora la ficha del tema de investigación:
 - objetivo: el objetivo de una revision de la literatura sobre el tema.
 - alcance: que incluye y que excluye la revision.
-- subpreguntas: 5 preguntas de investigacion.
-- palabras_clave: 5 terminos.
+- subpreguntas: 5 preguntas de investigación.
+- palabras_clave: 5 términos.
 - riesgos_y_sesgos: 3 riesgos o sesgos potenciales.
 Escribe TODOS los valores de texto en {IDIOMA}, aunque el tema este en otro idioma.
 Responde SOLO con el JSON pedido. No traduzcas las claves del JSON.

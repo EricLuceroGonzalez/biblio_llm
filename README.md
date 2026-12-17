@@ -33,31 +33,35 @@ uv run biblio-llm check
 | `classify ARCHIVO [--preguntas] [--limit N] [--formato] [--think/--no-think]` | Clasifica cada abstract con cada pregunta YES/NO. |
 | `extract ARCHIVO [--si COLUMNA] [--limit N] [--idioma] [--sin-verificador] [--sin-grupos] [--entrega CARPETA] [--clasificador] [--tema] [--think/--no-think]` | Fichas, tabla, temas, vacíos, matriz y síntesis. |
 | `analyze ARCHIVO --pdfs CARPETA [--discriminador] [--preguntas] [--max-paginas] [--max-caracteres] [--limit N] [--think/--no-think]` | Discriminador + preguntas abiertas sobre el texto completo. |
-| `sota RUN_ANALYZE --objetivo "…" [--estructura] [--fichas] [--metadata] [--sin-crossref] [--entrega CARPETA] [--think/--no-think]` | Borrador del estado del arte con citas `[Pxx]` y APA. |
+| `sota RUN_ANALYZE --objetivo "…" [--alcance "…"] [--estructura] [--fichas] [--metadata] [--sin-crossref] [--entrega CARPETA] [--think/--no-think]` | Borrador del estado del arte con citas `[Pxx]` y APA. |
 
 `ARCHIVO` es un Excel (`.xlsx`) o un CSV con, al menos, una columna de abstract.
 
 ## Flujo de trabajo
 
+```mermaid
+flowchart TD
+    tema(["Tema de investigación"]) --> run["<b>run</b><br/>plantillas A, B, C"]
+    run -->|"tabla_keywords.md → terminos.csv"| busqueda["<b>biblio-search</b> search + merge<br/>Scopus, PubMed, Crossref, arXiv"]
+    busqueda -->|"merged.csv (sin duplicados)"| classify["<b>classify</b><br/>preguntas YES/NO sobre el abstract<br/>clasificador.txt"]
+    classify -->|"articulos_clasificado_abstract.xlsx / .csv"| revisar{"¿Cuántos pasan?<br/>¿Cuántos SKIPPED / Error?"}
+    revisar -->|"muy pocos o demasiados"| refinar["Refinar búsqueda o preguntas"]
+    refinar -.-> busqueda
+    refinar -.-> classify
+    revisar -->|"selección razonable"| extract["<b>extract</b> --si PREGUNTA<br/>fichas, tabla, temas, vacíos, síntesis"]
+    extract -->|"--entrega M4_entrega_…"| m4[/"Entrega Módulo 4"/]
+    revisar -.->|"opcional"| manual["Columna <i>Revisado</i><br/>marcada a mano"]
+    manual -.->|"Revisado=YES"| analyze
+    revisar -->|"discriminador.txt"| analyze["<b>analyze</b> --pdfs CARPETA<br/>preguntas abiertas sobre el texto completo<br/>clasificador_articulo.txt"]
+    pdfs[("PDFs")] --> analyze
+    analyze -->|"articulos_clasificacion_final.xlsx / .csv"| sota["<b>sota</b> --objetivo<br/>metadatos (Crossref) → fichas → outline → claims<br/>→ secciones → verificador → correcciones → APA"]
+    extract -.->|"--fichas (se reutilizan)"| sota
+    sota -->|"--entrega M5_entrega_…"| m5[/"Entrega Módulo 5"/]
 ```
-tema ──run──▶ keywords ──(búsqueda: Scopus, PubMed…)──▶ articulos.xlsx / papers.csv
-                                                              │
-                                         classify + clasificador.txt
-                                                              ▼
-                                         articulos_clasificado_abstract.xlsx
-                                                              │
-                                              extract --si "<pregunta>"
-                                                              ▼
-                    fichas → tabla → temas → vacíos → síntesis + matriz
-                                                              │
-                           analyze --pdfs + discriminador.txt + clasificador_articulo.txt
-                                                              ▼
-                                         articulos_clasificacion_final.xlsx
-                                                              │
-                                        sota --objetivo (+ fichas del M4, Crossref)
-                                                              ▼
-            outline → claims → secciones → verificador → correcciones → borrador + APA
-```
+
+Cada comando escribe en su propia carpeta de `runs/` (`AAAA-MM-DD_HHMMSS_<comando>-<entrada>`), con `meta.json`, los prompts y las salidas. Las flechas discontinuas son pasos opcionales o de vuelta atrás.
+
+**Selección manual (opcional):** el discriminador acepta cualquier columna del Excel. Si añades una columna `Revisado` con `YES` en los artículos que eliges, basta con `Revisado=YES` en `discriminador.txt` para que `analyze` trabaje solo con ellos.
 
 Ejemplo completo:
 
@@ -68,7 +72,16 @@ uv run biblio-llm run \
   --idioma english \
   --audiencia "PhD students and research personnel"
 
-# 2. Cribado YES/NO (primero una prueba con 3 artículos)
+# 2. Búsqueda con biblio-search (en SU carpeta; ver "Búsqueda de artículos")
+cd ~/ruta/a/biblio-search
+uv run biblio-search check-config                     # credenciales y acceso (VPN para Scopus)
+uv run biblio-search translate terminos.csv --from-year 2015 --to-year 2025
+uv run biblio-search search terminos.csv --from-year 2015 --to-year 2025
+uv run biblio-search merge searches/<fecha>_* --out merged/final   # une búsquedas y quita duplicados
+cp merged/final/merged.csv ~/ruta/a/biblio_llm/plantillas/papers.csv
+cd ~/ruta/a/biblio_llm
+
+# 2b. Cribado YES/NO (primero una prueba con 3 artículos)
 uv run biblio-llm classify plantillas/papers.csv --preguntas plantillas/clasificador.txt --limit 3 --no-think
 uv run biblio-llm classify plantillas/papers.csv --preguntas plantillas/clasificador.txt --no-think
 
@@ -82,18 +95,21 @@ uv run biblio-llm extract plantillas/papers.csv \
 uv run biblio-llm extract runs/<fecha>_clasificacion-papers/articulos_clasificado_abstract.xlsx \
   --si "Does the paper use a metaheuristic algorithm?"
 
-# 4. Módulo 5, fase A: discriminador + preguntas sobre los PDFs
+# 4. Módulo 5, fase A: lista de PDFs necesarios (carpeta vacía: no llama al modelo)
 uv run biblio-llm analyze runs/<fecha>_clasificacion-papers/articulos_clasificado_abstract.xlsx \
-  --pdfs ~/Papers/sota \
-  --discriminador discriminador.txt \
-  --preguntas clasificador_articulo.txt
+  --pdfs ~/Papers/m5 --discriminador discriminador.txt --preguntas clasificador_articulo.txt
 
-# 5. Módulo 5, fase B: borrador del estado del arte y entrega
+# 5. Descarga esos PDFs en ~/Papers/m5 (cualquier nombre) y repite el paso 4
+
+# 6. Módulo 5, fase B: borrador del estado del arte y entrega
 uv run biblio-llm sota runs/<fecha>_analisis-articulos-clasificado-abstract \
   --objetivo "Compare metaheuristic approaches to personnel scheduling and identify gaps" \
+  --alcance "Nurse and staff rostering in hospitals, 2015–2025, peer-reviewed" \
   --fichas M4_entrega_LuceroEric/fichas \
   --entrega M5_entrega_LuceroEric
 ```
+
+El caso completo del Módulo 5, paso a paso, está en [Módulo 5: ejemplo de ejecución](#módulo-5-ejemplo-de-ejecución).
 
 ## Plantillas A, B y C (`run`)
 
@@ -118,6 +134,59 @@ runs/2026-10-22_153012_personnel-scheduling-or-timetabling-using-metaheur/
 ```
 
 Si una plantilla falla, las demás siguen. El error queda en `meta.json`, y lo que devolvió el modelo, en `respuesta.txt`.
+
+## Búsqueda de artículos (`biblio-search`)
+
+Entre `run` y `classify` hace falta un corpus: un CSV con, al menos, título y abstract de cada artículo. Lo genera **biblio-search**, un proyecto aparte (otra carpeta, su propio `uv` y su propio `.env`) que busca en Scopus, PubMed, Crossref y arXiv, quita duplicados y guarda un informe reproducible. También vale un export manual de Scopus o PubMed: `classify` acepta cualquier CSV o Excel con columna de abstract.
+
+**1. Pasar las palabras clave de la plantilla A a una tabla de términos.** `tabla_keywords.md` tiene tres grupos; cada fila de la tabla es un *concepto* cuyos términos se unen con OR, y los conceptos se unen con AND:
+
+| Grupo de `tabla_keywords.md` | En la tabla de términos |
+|---|---|
+| núcleo | Una fila por idea central (p. ej. el problema y el método), operador `AND` |
+| sinónimos | Se añaden a la fila de su idea, separados por `;` |
+| exclusiones | Una fila con operador `NOT` |
+
+```csv
+concepto,terminos,campo,operador
+problema,personnel scheduling; staff scheduling; nurse rostering; employee timetabling; shift scheduling,title_abstract,AND
+metodo,metaheuristic*; genetic algorithm*; simulated annealing; tabu search; variable neighborhood search; variable neighbourhood search,title_abstract,AND
+exclusion,review; survey,title,NOT
+```
+
+- `terminos`: separados por `;`; las frases se buscan como frase y `*` al final trunca (arXiv no lo admite: lo quita y avisa).
+- `campo`: `title`, `title_abstract` (por defecto; en Scopus incluye keywords) o `all`.
+- `operador`: `AND` (por defecto) o `NOT`. Acepta CSV con `,` o `;` (Excel en español).
+
+**2. Buscar** (desde la carpeta de biblio-search):
+
+```bash
+uv run biblio-search check-config                    # ¿hay acceso a cada fuente?
+uv run biblio-search translate terminos.csv --from-year 2015 --to-year 2025   # revisa las consultas; no busca
+uv run biblio-search search terminos.csv --from-year 2015 --to-year 2025
+```
+
+Cada búsqueda crea `searches/AAAA-MM-DD_HHMM_<tabla>/` con `results.csv`, `results.bib` (para Zotero), `report.md` (consultas exactas, recuentos tipo PRISMA y avisos) y `raw/` (respuestas originales).
+
+- **Scopus:** necesita `SCOPUS_API_KEY` en el `.env` de biblio-search y **la VPN de la universidad**; sin ella, Scopus devuelve la vista `STANDARD`, **sin abstracts**, y `classify` marcará esos artículos como `SKIPPED`. El `report.md` lo avisa.
+- **PubMed:** `NCBI_API_KEY` opcional (más rápido). **Crossref y arXiv:** sin clave; arXiv es lento (1 petición cada 3 s).
+
+**3. Unir varias búsquedas** (si has hecho más de una consulta) en un único corpus sin duplicados:
+
+```bash
+uv run biblio-search merge searches/2026-11-21_* --out merged/final
+```
+
+Produce `merged/final/merged.csv`, `merged.bib` y `merge_report.md` (cuántos artículos aporta cada búsqueda y cuántos duplicados se quitaron). Dos registros son el mismo artículo si comparten DOI o título normalizado y año.
+
+**4. Comprobar y pasar el corpus a biblio-llm.** Antes de clasificar, mira cuántos artículos no tienen abstract (`classify` no puede evaluarlos):
+
+```bash
+python3 -c "import csv; r=list(csv.DictReader(open('merged/final/merged.csv', encoding='utf-8-sig'))); print(len(r), 'artículos,', sum(not x['abstract'].strip() for x in r), 'sin abstract')"
+cp merged/final/merged.csv ~/ruta/a/biblio_llm/plantillas/papers.csv
+```
+
+Copiarlo como `papers.csv` es opcional: `classify` también acepta la ruta de `merged.csv` (o de un `results.csv`) directamente. Las columnas `title`, `abstract`, `year` y `doi` se reconocen solas.
 
 ## Cribado YES/NO (`classify`)
 
@@ -242,11 +311,30 @@ El checklist del README (§10 de la guía) se marca según las comprobaciones re
 
 **Códigos de salida** (`classify`, `extract`, `analyze` y `sota`): `0` todo correcto · `1` algún `Error`, FAIL o interrupción · `2` entrada inválida u Ollama no disponible.
 
+## Módulo 5: de las guías a los comandos
+
+El Módulo 5 tiene dos fases (Guía Operativa §1.bis). Esta tabla dice qué paso de cada guía cubre cada comando y dónde queda el resultado:
+
+| Guía | Paso | Cómo se hace aquí | Resultado |
+|---|---|---|---|
+| Práctica §1.bis / Operativa Fase A | Discriminador + preguntas abiertas sobre los PDFs (`resumir_articulos_ollama.py`) | `analyze` | `articulos_clasificacion_final.xlsx` |
+| Práctica paso 0 / Operativa paso 0 | Tema, alcance y corpus (ideal 6–10 papers, 4–5 para empezar), IDs P01… | `sota --objetivo --alcance`; los IDs los pone `analyze` | aviso si el corpus se sale de 6–10 |
+| Práctica paso 1 | Metadatos reales (no inventar) | Crossref por DOI, o `--metadata` revisado a mano | `corpus/metadata.csv` |
+| Práctica paso 2 | Fichas (reutilizar las del M4) | `--fichas M4_entrega_…/fichas` + respuestas de `analyze` | `corpus/fichas_json/` |
+| Práctica paso 3 / plantilla 7.1 | Outline comparativo, 3–6 secciones, 2–4 bullets | `sota` | `drafting/outline.md` |
+| Práctica paso 4 / plantilla 7.2 | 8–15 claims con soporte o `UNSUPPORTED` | `sota` | `drafting/claims.json` |
+| Práctica paso 5 / plantilla 7.3 | Intro 1–2 párrafos, secciones principales 3–6, síntesis 1–2; citas `[Pxx]` | `sota`, una llamada por sección | `drafting/secciones/`, `drafting/borrador_completo.md` |
+| Práctica paso 6 / plantilla 7.4 | Verificador y corrección | `sota`: código + revisor LLM, nueva redacción y 2.ª ronda | `qa/issues.md` |
+| Práctica paso 7 / plantilla 7.5 | Bibliografía APA desde metadatos | `sota`: la formatea el código | `refs/references_APA.txt` |
+| Operativa §8 | Organización de archivos y decisiones de estilo | `sota` | `corpus/`, `drafting/`, `refs/`, `qa/decisiones_estilo.md` |
+| Práctica §10 / Operativa §9 | Checklist final | marcada automáticamente en el README de la entrega | `README.md` |
+| Práctica §12 | Entrega | `sota --entrega M5_entrega_ApellidoNombre` | carpeta lista para comprimir |
+
 ## Texto completo de los PDFs (`analyze`)
 
-Fase A del Módulo 5. Parte de la salida de `classify` y hace tres cosas:
+Fase A del Módulo 5 (equivale a `resumir_articulos_ollama.py`). Parte de `articulos_clasificado_abstract.xlsx` (salida de `classify`) y hace tres cosas:
 
-1. **Filtra con `discriminador.txt`.** Una línea `Pregunta?=YES` por criterio; se aplican todos (Y). La columna debe llamarse **exactamente** como la pregunta de tu `clasificador.txt` del Módulo 4 (si no, el error sugiere el nombre más parecido) y la celda debe **empezar** por el valor, así que `YES - genetic algorithm` cuenta como `YES`. Las líneas vacías y las que empiezan por `#` se ignoran.
+1. **Filtra con `discriminador.txt`.** Una línea `Pregunta?=YES` por criterio; se aplican todos a la vez. La columna debe llamarse **exactamente** como la pregunta de tu `clasificador.txt` del Módulo 4 (si no, el error sugiere el nombre más parecido) y la celda debe **empezar** por el valor, así que `YES - genetic algorithm` cuenta como `YES`. Las líneas vacías y las que empiezan por `#` se ignoran. El resumen muestra cuántos artículos quedan tras cada criterio.
 
    ```text
    # discriminador.txt
@@ -254,68 +342,173 @@ Fase A del Módulo 5. Parte de la salida de `classify` y hace tres cosas:
    Is the problem personnel scheduling or timetabling?=YES
    ```
 
-2. **Busca el PDF de cada artículo** en `--pdfs` (y sus subcarpetas), con los nombres que tengan: primero por el **DOI** impreso en las dos primeras páginas, después por el **título** dentro del PDF y, por último, por el **nombre del archivo** (≥ 60 % de palabras del título). El resumen dice cómo se encontró cada uno y qué PDFs sobraron.
-3. **Pregunta al texto completo** (primeras 10 páginas, máximo 15 000 caracteres; `--max-paginas` y `--max-caracteres` lo cambian) cada pregunta abierta de `clasificador_articulo.txt`, una por línea. Si el texto no lo dice, la respuesta es `not_specified`.
+2. **Busca el PDF de cada artículo filtrado** en `--pdfs` (y sus subcarpetas), con los nombres que tengan: primero por el **DOI** impreso en las dos primeras páginas, después por el **título** dentro del PDF y, por último, por el **nombre del archivo** (≥ 60 % de palabras del título). El resumen dice cómo se encontró cada uno, cuáles faltan y qué PDFs sobraron. **Solo necesitas los PDFs de los artículos que pasan el discriminador**: con la carpeta vacía, `analyze` no llama al modelo y te da la lista de los que faltan.
+3. **Pregunta al texto completo** (primeras 10 páginas, máximo 15 000 caracteres, como en la guía; `--max-paginas` y `--max-caracteres` lo cambian) cada pregunta **abierta** de `clasificador_articulo.txt`, en inglés, una por línea. Si el texto no lo dice, la respuesta es `not_specified`. Si tu pregunta depende de resultados o discusión, que suelen estar más allá de la página 10, sube `--max-paginas` o revisa el PDF a mano.
 
 ```text
 # clasificador_articulo.txt
 What dataset or benchmark instances are used?
 Which metaheuristic is proposed and how is it hybridised?
-What are the main quantitative results?
+What are the main quantitative results compared with baselines?
 What limitations do the authors acknowledge?
 ```
 
-El run guarda `articulos_clasificacion_final.xlsx` (con `paper_id` P01, P02… y la columna `pdf`) y la misma tabla en `articulos_clasificacion_final.csv`, el texto extraído de cada PDF en `textos/`, una copia del discriminador y de las preguntas, `prompt.txt` y `meta.json` (comando, PDF y su `sha256` por artículo, cómo se encontró, recuentos). Sin PDF la celda dice `SKIPPED - sin PDF`; con un PDF escaneado sin texto, `SKIPPED - PDF sin texto (¿escaneado?)`. Con Ctrl+C se guarda lo ya analizado.
+El run guarda `articulos_clasificacion_final.xlsx` (con `paper_id` P01, P02… y la columna `pdf`) y la misma tabla en `.csv`; el texto extraído de cada PDF en `textos/`; una copia del discriminador y de las preguntas; `prompt.txt`, y `meta.json` (comando, PDF y su `sha256` por artículo, cómo se encontró, recuentos). Sin PDF la celda dice `SKIPPED - sin PDF`; con un PDF escaneado sin texto, `SKIPPED - PDF sin texto (¿escaneado?)`. Con Ctrl+C se guarda lo ya analizado.
 
 ## Borrador del estado del arte (`sota`)
 
-Fase B del Módulo 5. Recibe la carpeta del run de `analyze` y sigue la Guía Operativa (plantillas 7.1–7.5):
+Fase B del Módulo 5. Recibe la carpeta del run de `analyze` y aplica las plantillas 7.1–7.5 de la Guía Operativa. Cada salida del modelo está forzada por un JSON Schema y se comprueba con código; si falla, se reintenta una vez con los problemas como feedback.
 
-| Paso | Qué hace | Archivo |
+| Paso | Qué hace | Archivo del run |
 |---|---|---|
-| Metadatos | Autores, año, título, revista, volumen, número, páginas y DOI **reales**, de Crossref por DOI. Avisa si el título de Crossref no coincide con el tuyo (DOI equivocado) y si falta algo. | `corpus/metadata.csv` |
-| Fichas | Reutiliza las del Módulo 4 (`--fichas`) que coinciden por DOI o título; el resto se extraen del abstract. Se añaden las respuestas de `analyze`. | `corpus/fichas_json/` |
-| Outline (7.1) | Título y 3–6 secciones con objetivo, 2–4 puntos y artículos: introducción, secciones comparativas, síntesis. | `drafting/outline.md` |
-| Claims (7.2) | 8–15 afirmaciones `C01…` con su soporte `[Pxx]`, `SUPPORTED` o `UNSUPPORTED`. | `drafting/claims.json` |
-| Secciones (7.3) | Una llamada por sección, solo con sus fichas y claims. Los claims `UNSUPPORTED` solo pueden aparecer como pregunta abierta. | `drafting/secciones/` |
-| Verificador (7.4) | Comprobaciones con código + revisor LLM. Las secciones con problemas se redactan otra vez con esos problemas como feedback y se verifica de nuevo. | `qa/issues.md` |
-| APA (7.5) | La bibliografía la **formatea el código** desde `metadata.csv`: el modelo no puede inventar autores, años ni DOIs. Lo que falta queda marcado `[MISSING: …]`. | `refs/references_APA.txt` |
+| Metadatos | Autores, año, título, revista, volumen, número, páginas y DOI **reales**, de Crossref por DOI. Avisa si el título de Crossref no coincide con el tuyo (DOI equivocado) y de lo que falte. | `corpus/metadata.csv` |
+| Fichas | Reutiliza las del Módulo 4 (`--fichas`) que coinciden por DOI o título; el resto se extraen del abstract. Se añaden las respuestas de `analyze` (`full_text_findings`). | `corpus/fichas_json/` |
+| Outline (7.1) | Título, objetivo, alcance, principio de organización y 3–6 secciones con objetivo, 2–4 bullets y artículos: introducción, 1–2 secciones comparativas recomendadas, síntesis. | `drafting/outline.md` |
+| Claims (7.2) | 8–15 afirmaciones `C01…` con soporte `[Pxx]`, `SUPPORTED` o `UNSUPPORTED` (con nota). | `drafting/claims.json` |
+| Secciones (7.3) | Una llamada por sección, solo con sus fichas y claims. Introducción 1–2 párrafos, secciones principales 3–6, síntesis 1–2. Escribe por enfoques, con transición al empezar y mini-conclusión al terminar. Los claims `UNSUPPORTED` solo pueden aparecer como pregunta abierta. | `drafting/secciones/S1_….md` |
+| Verificador (7.4) | Comprobaciones con código + revisor LLM, en formato *Issues / Suggested fixes*. Las secciones con problemas se redactan otra vez con esos problemas como feedback y se verifica de nuevo. | `qa/issues.md` |
+| APA (7.5) | La bibliografía la **formatea el código** desde `metadata.csv`, en el orden de los IDs: el modelo no puede inventar autores, años ni DOIs. Lo que falta queda marcado `[MISSING: …]`. | `refs/references_APA.txt` |
+| Estilo | Objetivo, alcance, estructura, tono, reglas de citas y terminología (keywords de las fichas). | `qa/decisiones_estilo.md` |
 
-El borrador final está en `drafting/borrador.md`, con citas por ID (`[P01, P03]`) y la sección *References*. `drafting/borrador_citas_APA.md` es la misma versión con citas APA en el texto (`(Pérez et al., 2022)`).
+El borrador completo está en `drafting/borrador_completo.md`, con citas por ID (`[P01, P03]`) y la sección *References* (en la entrega se llama `borrador.md`). `drafting/borrador_citas_APA.md` es la misma versión con citas APA en el texto (`(Pérez et al., 2022)`).
 
-Comprobaciones con código (además del revisor LLM):
+**Comprobaciones con código** (además del revisor LLM, que busca contradicciones, términos inconsistentes, redundancias, saltos lógicos y secciones sin transición o mini-conclusión):
 
 - todo `[Pxx]` citado existe y está en la bibliografía;
 - cada párrafo de las secciones comparativas cita al menos un artículo;
 - ningún claim `UNSUPPORTED` aparece afirmado con cita;
+- número de párrafos por sección (1–2 / 3–6 / 1–2);
+- texto tipo catálogo: una sección cuyos párrafos citan cada uno un solo artículo distinto;
 - el borrador tiene 600–1200 palabras;
 - el outline y los apartados del borrador coinciden.
 
 **Opciones:**
 
-- `--estructura`: `hibrido` (por defecto), `tematico`, `metodologico` o `datos`.
+- `--objetivo` (obligatorio): el tema del estado del arte en una frase.
+- `--alcance`: qué entra y qué no (subtema, periodo, tipo de fuente). Va al outline, a la introducción y al README.
+- `--estructura`: `hibrido` (por defecto), `tematico`, `metodologico` o `datos`. La guía desaconseja la cronológica.
+- `--fichas CARPETA`: fichas del Módulo 4 para reutilizar.
 - `--metadata metadata.csv`: usa un archivo revisado a mano en lugar de Crossref. Lo normal es copiar `corpus/metadata.csv`, completar lo que falte y volver a ejecutar. Acepta `,` o `;`.
 - `--sin-crossref`: sin conexión; solo título, año y DOI del Excel.
 
 Crossref no necesita clave. Si defines `BIBLIO_LLM_CONTACT_EMAIL` en tu `.env`, se envía en el `User-Agent` (lo que Crossref llama *polite pool*); si no, no se envía ningún correo.
 
+Solo se genera APA (la guía permite APA o MLA). MLA necesita nombres completos de los autores y los metadatos guardan iniciales.
+
 ### Entrega del Módulo 5 (`--entrega`)
+
+Copia lo que pide la Guía Práctica (§12) con sus nombres exactos:
 
 ```
 M5_entrega_LuceroEric/
-├── README.md                          contexto, comandos, pasos y checklist comprobado
-├── discriminador.txt
-├── clasificador_articulo.txt
-├── articulos_clasificacion_final.xlsx
-├── metadata.csv
-├── outline.md
-├── claims.json
-├── borrador.md                        texto con citas [Pxx] + References
+├── README.md                          contexto, comandos, pasos, checklist, rúbrica y decisiones
+├── discriminador.txt                  filtros usados
+├── clasificador_articulo.txt          preguntas abiertas
+├── articulos_clasificacion_final.xlsx salida de analyze
+├── metadata.csv                       autores/año/título/DOI reales
+├── outline.md                         estructura del SOTA
+├── claims.json                        8–15 afirmaciones con soporte por ID
+├── borrador.md                        600–1200 palabras con citas [Pxx] + References
 ├── references_APA.txt
-└── issues.md                          problemas detectados, correcciones y lo que queda
+└── issues.md                          problemas del verificador + correcciones
 ```
 
-El checklist del README (§10) se marca según las comprobaciones reales; la síntesis con patrones y vacíos queda para tu revisión. Antes de entregar, lee el borrador, completa "Decisiones" en el README y anota en `issues.md` lo que corrijas a mano.
+El checklist del README (Práctica §10 y Operativa §9) se marca según las comprobaciones reales; la síntesis con patrones y vacíos queda para tu revisión. Si la carpeta ya existe y no está vacía, el comando se detiene antes de llamar al modelo.
+
+## Módulo 5: ejemplo de ejecución
+
+Caso: estado del arte sobre metaheurísticas para la planificación de turnos de personal, partiendo de la clasificación del Módulo 4. Todo se ejecuta desde la carpeta del repo.
+
+**0. Comprobar el entorno**
+
+```bash
+uv run biblio-llm check            # Ollama y el modelo responden
+uv run pytest -q                   # tests con Ollama simulado
+```
+
+**1. Preparar los dos archivos de entrada** (en la raíz del repo, o pasa su ruta con `--discriminador` y `--preguntas`):
+
+```bash
+cat > discriminador.txt <<'EOF'
+Does the paper use a metaheuristic algorithm?=YES
+Is the problem personnel scheduling or timetabling?=YES
+EOF
+
+cat > clasificador_articulo.txt <<'EOF'
+What dataset or benchmark instances are used?
+Which metaheuristic is proposed and how is it hybridised?
+What are the main quantitative results compared with baselines?
+What limitations do the authors acknowledge?
+EOF
+```
+
+Las preguntas del discriminador se copian **tal cual** de `clasificador.txt` del Módulo 4 (son los nombres de columna del Excel).
+
+**2. Saber qué PDFs hacen falta** (carpeta vacía: no hace preguntas al modelo):
+
+```bash
+mkdir -p ~/Papers/m5
+uv run biblio-llm analyze runs/<fecha>_clasificacion-papers/articulos_clasificado_abstract.xlsx \
+  --pdfs ~/Papers/m5
+```
+
+```text
+Artículos en la entrada: 72
+  Does the paper use a metaheuristic algorithm?=YES       → quedan 21
+  Is the problem personnel scheduling or timetabling?=YES → quedan 7
+Con PDF: 0/7
+  ✗ P01 sin PDF: A hybrid genetic algorithm for nurse rostering …
+  …
+```
+
+*(Salida orientativa.)* Si quedan menos de 6, revisa el criterio que más recorta antes de descargar nada. Esta ejecución deja una carpeta en `runs/` que puedes borrar.
+
+**3. Descargar esos PDFs** en `~/Papers/m5` (con la VPN si hace falta). El nombre del archivo da igual.
+
+**4. Fase A: preguntas sobre el texto completo** (primero 2 artículos de prueba):
+
+```bash
+uv run biblio-llm analyze runs/<fecha>_clasificacion-papers/articulos_clasificado_abstract.xlsx \
+  --pdfs ~/Papers/m5 --limit 2
+uv run biblio-llm analyze runs/<fecha>_clasificacion-papers/articulos_clasificado_abstract.xlsx \
+  --pdfs ~/Papers/m5
+```
+
+Comprueba que dice `Con PDF: 7/7` y revisa las respuestas en `runs/<fecha>_analisis-articulos-clasificado-abstract/articulos_clasificacion_final.csv`.
+
+**5. Fase B: borrador, verificación, bibliografía y entrega**
+
+```bash
+uv run biblio-llm sota runs/<fecha>_analisis-articulos-clasificado-abstract \
+  --objetivo "Compare metaheuristic approaches to personnel scheduling and identify research gaps" \
+  --alcance "Nurse and staff rostering in hospitals, 2015–2025, peer-reviewed journal and conference papers" \
+  --estructura hibrido \
+  --fichas M4_entrega_LuceroEric/fichas \
+  --entrega M5_entrega_LuceroEric
+```
+
+```text
+Artículos: 7 (fichas reutilizadas del M4: 3)
+Outline: PASS
+Claims: PASS
+Borrador: 912 palabras en 4 secciones
+Verificación: ronda 1 3 problemas · correcciones 2 · quedan 0
+```
+
+*(Salida orientativa.)* Con menos de 6 artículos aparece además un aviso `⚠`, que también queda en el README de la entrega.
+
+**6. Revisar y completar a mano**
+
+1. Lee `M5_entrega_LuceroEric/borrador.md`: que cada `[Pxx]` diga lo que dice ese artículo y que la síntesis tenga patrones y 1–2 vacíos.
+2. Mira la "Ronda 2" de `issues.md` y anota en "Revisión manual" lo que corrijas.
+3. Si `references_APA.txt` tiene `[MISSING: …]`: copia `runs/<fecha>_sota-…/corpus/metadata.csv`, complétalo y repite el paso 5 con `--metadata metadata.csv` y otra carpeta de `--entrega` (una entrega existente no se sobrescribe).
+4. En el `README.md` de la entrega, completa "Decisiones" (por qué esa estructura).
+
+**7. Empaquetar**
+
+```bash
+zip -r M5_entrega_LuceroEric.zip M5_entrega_LuceroEric
+```
 
 ## Reproducibilidad
 

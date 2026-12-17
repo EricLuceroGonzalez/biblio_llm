@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     default_idioma: str = "english"
     default_audiencia: str = "investigadores y estudiantes de doctorado"
 
+    # Opcional: Crossref lo usa para identificar las peticiones ("polite pool")
+    contact_email: str | None = None
+
     log_dir: Path = Path("logs")
     log_level: str = "INFO"
 

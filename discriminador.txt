@@ -1,0 +1,4 @@
+Does the study use a metaheuristic algorithm (e.g. genetic algorithm, tabu search, simulated annealing)?=YES
+Does the study address personnel scheduling, rostering or timetabling?=YES
+Does the study report a computational experiment on benchmark or real-world instances?=YES
+Is the study a literature review, book chapter or survey?=NO

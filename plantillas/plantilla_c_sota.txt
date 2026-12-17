@@ -1,4 +1,4 @@
-ROL: Asistente de investigacion.
+ROL: Asistente de investigación.
 TEMA: {TEMA}
 IDIOMA DE RESPUESTA: {IDIOMA}
 INSTRUCCIONES:

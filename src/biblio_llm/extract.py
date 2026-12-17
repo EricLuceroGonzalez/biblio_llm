@@ -383,7 +383,7 @@ def select_rows(df: pd.DataFrame, yes_columns: list[str]) -> pd.DataFrame:
                 f"no existe la columna {column!r}. Columnas: {list(df.columns)}"
             )
         mask = df[column].map(lambda v: _text(v).upper().startswith("YES"))
-        df = df[mask]
+        df = df[mask.astype(bool)]  # con 0 filas, map() devuelve float
     return df
 
 

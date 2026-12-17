@@ -2,5 +2,6 @@
 Does the study use a metaheuristic algorithm (e.g. genetic algorithm, tabu search, simulated annealing)?
 Does the study the metaheuristic BRKGA?
 Does the study address personnel scheduling, rostering or timetabling?
+Does the study address or mention air traffic controllers or aviation ATC?
 Does the study report a computational experiment on benchmark or real-world instances?
 Is the study a literature review, book chapter or survey?

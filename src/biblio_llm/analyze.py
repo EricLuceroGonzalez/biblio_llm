@@ -116,8 +116,7 @@ def apply_discriminator(
     df: pd.DataFrame, criteria: list[Criterion]
 ) -> tuple[pd.DataFrame, list[tuple[str, int]]]:
     """Filas que cumplen todos los criterios y cuántas quedan tras cada uno."""
-    steps = []
-    for c in criteria:
+    for c in criteria:  # todas las columnas antes de filtrar
         if c.column not in df.columns:
             close = difflib.get_close_matches(c.column, map(str, df.columns), n=1)
             hint = f" ¿Querías decir {close[0]!r}?" if close else ""
@@ -126,8 +125,12 @@ def apply_discriminator(
                 f"el Excel.{hint} El nombre debe coincidir EXACTO con una pregunta "
                 "de tu clasificador.txt del Módulo 4."
             )
+    steps = []
+    for c in criteria:
         wanted = c.value.upper()
-        df = df[df[c.column].map(lambda v, w=wanted: _text(v).upper().startswith(w))]
+        # astype(bool): con 0 filas, map() devuelve float y pandas no filtraría
+        keep = df[c.column].map(lambda v, w=wanted: _text(v).upper().startswith(w))
+        df = df[keep.astype(bool)]
         steps.append((str(c), len(df)))
     return df, steps
 

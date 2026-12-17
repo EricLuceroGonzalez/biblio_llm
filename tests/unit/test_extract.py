@@ -382,6 +382,9 @@ def test_normalize_across() -> None:
 
 
 def test_helpers() -> None:
+    # dos columnas y ninguna fila pasa la primera: no debe fallar la segunda
+    df = pd.DataFrame({"A": ["NO"], "B": ["YES"]})
+    assert ex.select_rows(df, ["A", "B"]).empty
     assert (
         ex.normalize_doi("https://doi.org/10.1016/J.EJOR.2020.01.001")
         == "10.1016/J.EJOR.2020.01.001"

@@ -1,0 +1,158 @@
+{
+  "claims": [
+    {
+      "id": "C01",
+      "text": "Genetic algorithms are commonly used for solving shift scheduling problems across various industries.",
+      "support": [
+        "P01",
+        "P03",
+        "P07",
+        "P08",
+        "P13",
+        "P15"
+      ],
+      "status": "SUPPORTED"
+    },
+    {
+      "id": "C02",
+      "text": "Demand forecasting integrated with scheduling algorithms enhances operational efficiency in hotel and logistics sectors.",
+      "support": [
+        "P02",
+        "P06",
+        "P16",
+        "P24"
+      ],
+      "status": "SUPPORTED"
+    },
+    {
+      "id": "C03",
+      "text": "Hybrid metaheuristics combining genetic algorithms with other techniques like simulated annealing or reinforcement learning improve solution quality.",
+      "support": [
+        "P04",
+        "P12",
+        "P17"
+      ],
+      "status": "SUPPORTED"
+    },
+    {
+      "id": "C04",
+      "text": "Grey wolf optimization and its hybrids are effective for multi-objective personnel scheduling problems.",
+      "support": [
+        "P05",
+        "P11",
+        "P21"
+      ],
+      "status": "SUPPORTED"
+    },
+    {
+      "id": "C05",
+      "text": "Goal programming and GRASP metaheuristics are valuable for multi-objective and multi-qualification scheduling challenges.",
+      "support": [
+        "P09",
+        "P14",
+        "P22"
+      ],
+      "status": "SUPPORTED"
+    },
+    {
+      "id": "C06",
+      "text": "Reinforcement learning approaches show promise but face limitations in handling real-world constraints for nurse scheduling.",
+      "support": [
+        "P10",
+        "P27",
+        "P31"
+      ],
+      "status": "SUPPORTED"
+    },
+    {
+      "id": "C07",
+      "text": "Dragonfly algorithm and its hybrids are emerging as effective solutions for complex scheduling problems.",
+      "support": [
+        "P18",
+        "P20",
+        "P35"
+      ],
+      "status": "SUPPORTED"
+    },
+    {
+      "id": "C08",
+      "text": "Multi-neighborhood simulated annealing is particularly effective for large-scale and complex shift scheduling instances.",
+      "support": [
+        "P23",
+        "P26",
+        "P33"
+      ],
+      "status": "SUPPORTED"
+    },
+    {
+      "id": "C09",
+      "text": "Competence-based planning and knowledge graphs enhance the effectiveness of maintenance and healthcare scheduling.",
+      "support": [
+        "P34",
+        "P37",
+        "P44"
+      ],
+      "status": "SUPPORTED"
+    },
+    {
+      "id": "C10",
+      "text": "Tabu search and variable neighborhood search are effective for penalty minimization in personnel task scheduling.",
+      "support": [
+        "P36",
+        "P38",
+        "P40"
+      ],
+      "status": "SUPPORTED"
+    },
+    {
+      "id": "C11",
+      "text": "Two-phase optimization methods are valuable for addressing the complexities of call center and individualized teaching scheduling.",
+      "support": [
+        "P41",
+        "P42",
+        "P43"
+      ],
+      "status": "SUPPORTED"
+    },
+    {
+      "id": "C12",
+      "text": "Hybrid algorithms combining different metaheuristics, such as Annealing Harmony Search, outperform single-method approaches.",
+      "support": [
+        "P45",
+        "P46",
+        "P47"
+      ],
+      "status": "SUPPORTED"
+    },
+    {
+      "id": "C13",
+      "text": "Stochastic variable neighborhood search and dynamic programming are effective for rotation assignment and service level optimization.",
+      "support": [
+        "P48",
+        "P49",
+        "P50"
+      ],
+      "status": "SUPPORTED"
+    },
+    {
+      "id": "C14",
+      "text": "Modified genetic algorithms are effective for optimizing employee shift scheduling in hospitality and manufacturing.",
+      "support": [
+        "P51",
+        "P52",
+        "P53"
+      ],
+      "status": "SUPPORTED"
+    },
+    {
+      "id": "C15",
+      "text": "Cloud computing and mobile devices integration improve the practicality of nursing staff scheduling models.",
+      "support": [
+        "P54",
+        "P55",
+        "P56"
+      ],
+      "status": "SUPPORTED"
+    }
+  ]
+}

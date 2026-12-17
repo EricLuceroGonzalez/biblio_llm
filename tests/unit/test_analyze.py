@@ -91,6 +91,10 @@ def test_discriminator(tmp_path) -> None:
     df = pd.DataFrame({"Q=a?": ["YES - x", "no", "Yes"]})
     out, steps = an.apply_discriminator(df, [c])
     assert len(out) == 2 and steps == [("Q=a?=YES", 2)]
+    # si un criterio deja 0 filas, los siguientes no dan "columna inexistente"
+    two = [c, an.Criterion("Q=a?", "NO")]
+    out, steps = an.apply_discriminator(pd.DataFrame({"Q=a?": ["NO"]}), two)
+    assert out.empty and steps == [("Q=a?=YES", 0), ("Q=a?=NO", 0)]
     with pytest.raises(ClassifyError, match=r"Querías decir 'Q=a\?'"):
         an.apply_discriminator(df, [an.Criterion("Q=a", "YES")])
     path.write_text("sin igual\n", encoding="utf-8")
@@ -158,3 +162,27 @@ def test_cli(settings, tmp_path, capsys) -> None:
     out = capsys.readouterr().out
     assert code == 0, out
     assert "Con PDF: 2/2" in out
+
+
+def test_empty_pdf_folder_lists_missing_without_llm(settings, tmp_path, capsys) -> None:
+    xlsx, disc, qs, _ = corpus(tmp_path)
+    empty = tmp_path / "vacia"
+    empty.mkdir()
+    args = argparse.Namespace(
+        input=xlsx,
+        pdfs=empty,
+        discriminador=disc,
+        preguntas=qs,
+        max_pages=10,
+        max_chars=15000,
+        limit=None,
+        think=None,
+    )
+    log: list = []
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as mock:
+        fake_ollama(mock, log)
+        code = an.run_cli(args, settings)
+    out = capsys.readouterr().out
+    assert log == []  # ninguna pregunta al modelo
+    assert code == 1 and "Con PDF: 0/4" in out
+    assert "✗ P01 sin PDF: Hybrid genetic algorithm for nurse rostering" in out
